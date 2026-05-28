@@ -2,6 +2,7 @@
 #include "shared_state.h"
 #include "app_config.h"
 #include "wifi_manager.h"
+#include "wifi_cipher.h"
 
 #include "driver/uart.h"
 #include "esp_vfs_dev.h"
@@ -49,6 +50,30 @@ static void handle_line(const char *line, uint16_t len)
         char status[160];
         wifi_manager_get_status(status, sizeof(status));
         uart_send_str(status);
+        return;
+    }
+
+    /* Intercept $WIFICFG:<hex> — decrypt credentials, apply, ACK to Pico */
+    if (len > 9 && memcmp(line, "$WIFICFG:", 9) == 0) {
+        const char *hex = line + 9;
+        /* max payload: 32 (ssid) + 1 (tab) + 63 (pass) = 96 bytes */
+        uint8_t enc[96], plain[97];
+        int n = cfg_from_hex(hex, enc, sizeof(enc));
+        if (n > 0) {
+            cfg_xor(enc, plain, (size_t)n);
+            plain[n] = '\0';
+            char *tab = memchr(plain, '\t', (size_t)n);
+            if (tab) {
+                *tab = '\0';
+                wifi_manager_set_credentials((char *)plain, tab + 1);
+                /* ACK is sent before restart — restart_task delays 300ms */
+                uart_send_str("$WIFICFG:ACK\r\n");
+            } else {
+                uart_send_str("$WIFICFG:NAK\r\n");
+            }
+        } else {
+            uart_send_str("$WIFICFG:NAK\r\n");
+        }
         return;
     }
 

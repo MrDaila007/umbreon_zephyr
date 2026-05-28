@@ -16,3 +16,6 @@ void wifi_manager_get_status(char *buf, size_t buflen);
 
 /* Get current RSSI in dBm. Returns 0 if not in STA mode. */
 int wifi_manager_get_rssi(void);
+
+/* Store new WiFi credentials in NVS and restart the ESP to apply them. */
+void wifi_manager_set_credentials(const char *ssid, const char *pass);

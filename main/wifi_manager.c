@@ -1,4 +1,5 @@
 #include "wifi_manager.h"
+#include "wifi_cipher.h"
 #include "shared_state.h"
 #include "app_config.h"
 
@@ -193,10 +194,29 @@ void wifi_manager_init(void)
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
 #if CFG_WIFI_MODE == CFG_MODE_STA
-    /* ── STA mode: try STA1 → STA2 → AP fallback ──────────────────────── */
+    /* ── STA mode: try NVS override → STA1 → STA2 → AP fallback ──────── */
     s_got_ip_sem = xSemaphoreCreateBinary();
 
-    bool connected = try_sta_connect(STA1_SSID, STA1_PASS, STA_TIMEOUT_MS);
+    /* Check for runtime credential override saved by wifi_manager_set_credentials */
+    static char nvsssid[33] = {0};
+    static char nvspass[65] = {0};
+    {
+        nvs_handle_t h;
+        if (nvs_open("wifi_ovrd", NVS_READONLY, &h) == ESP_OK) {
+            size_t sl = sizeof(nvsssid), pl = sizeof(nvspass);
+            nvs_get_str(h, "ssid", nvsssid, &sl);
+            nvs_get_str(h, "pass", nvspass, &pl);
+            nvs_close(h);
+        }
+    }
+
+    bool connected = false;
+    if (nvsssid[0]) {
+        connected = try_sta_connect(nvsssid, nvspass, STA_TIMEOUT_MS);
+    }
+    if (!connected) {
+        connected = try_sta_connect(STA1_SSID, STA1_PASS, STA_TIMEOUT_MS);
+    }
     if (!connected) {
         connected = try_sta_connect(STA2_SSID, STA2_PASS, STA_TIMEOUT_MS);
     }
@@ -225,33 +245,65 @@ int wifi_manager_get_rssi(void)
     return 0;
 }
 
+static void encrypt_ssid_hex(const char *ssid, char *out, size_t out_sz)
+{
+    size_t n = strlen(ssid);
+    if (n > 32) n = 32;
+    uint8_t enc[32];
+    cfg_xor((const uint8_t *)ssid, enc, n);
+    cfg_to_hex(enc, n, out, out_sz);
+}
+
 void wifi_manager_get_status(char *buf, size_t buflen)
 {
     char ip_str[16] = "0.0.0.0";
+    char ssid_hex[67] = "";  /* max 32 bytes → 64 hex chars + NUL */
 
     if (g_wifi_is_sta) {
         tcpip_adapter_ip_info_t info;
-        if (tcpip_adapter_get_ip_info(TCPIP_ADAPTER_IF_STA, &info) == ESP_OK) {
+        if (tcpip_adapter_get_ip_info(TCPIP_ADAPTER_IF_STA, &info) == ESP_OK)
             snprintf(ip_str, sizeof(ip_str), IPSTR, IP2STR(&info.ip));
-        }
+        encrypt_ssid_hex(s_connected_ssid, ssid_hex, sizeof(ssid_hex));
         int rssi = wifi_manager_get_rssi();
         snprintf(buf, buflen,
-                 "# Mode:  STA\r\n"
-                 "# SSID:  %s\r\n"
-                 "# IP:    %s\r\n"
-                 "# RSSI:  %d\r\n"
+                 "# Mode: STA\r\n"
+                 "# SSID: %s\r\n"
+                 "# IP: %s\r\n"
+                 "# RSSI: %d\r\n"
                  "# Status: ready\r\n",
-                 s_connected_ssid, ip_str, rssi);
+                 ssid_hex, ip_str, rssi);
     } else {
         tcpip_adapter_ip_info_t info;
-        if (tcpip_adapter_get_ip_info(TCPIP_ADAPTER_IF_AP, &info) == ESP_OK) {
+        if (tcpip_adapter_get_ip_info(TCPIP_ADAPTER_IF_AP, &info) == ESP_OK)
             snprintf(ip_str, sizeof(ip_str), IPSTR, IP2STR(&info.ip));
-        }
+        encrypt_ssid_hex(AP_SSID, ssid_hex, sizeof(ssid_hex));
         snprintf(buf, buflen,
-                 "# Mode:  AP\r\n"
-                 "# SSID:  %s\r\n"
-                 "# IP:    %s\r\n"
+                 "# Mode: AP\r\n"
+                 "# SSID: %s\r\n"
+                 "# IP: %s\r\n"
                  "# Status: ready\r\n",
-                 AP_SSID, ip_str);
+                 ssid_hex, ip_str);
     }
+}
+
+/* ── Runtime credential override — stored in NVS, applied on next boot ───── */
+
+static void restart_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(300));  /* give ACK time to drain UART TX buffer */
+    esp_restart();
+}
+
+void wifi_manager_set_credentials(const char *ssid, const char *pass)
+{
+    nvs_handle_t h;
+    if (nvs_open("wifi_ovrd", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_str(h, "ssid", ssid);
+        nvs_set_str(h, "pass", pass);
+        nvs_commit(h);
+        nvs_close(h);
+        ESP_LOGI("wifi_mgr", "Credentials saved (ssid=%s), restarting...", ssid);
+    }
+    xTaskCreate(restart_task, "restart", 512, NULL, 1, NULL);
 }
