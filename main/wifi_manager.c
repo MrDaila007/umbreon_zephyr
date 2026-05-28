@@ -245,12 +245,13 @@ int wifi_manager_get_rssi(void)
     return 0;
 }
 
-static void encrypt_ssid_hex(const char *ssid, char *out, size_t out_sz)
+static void encrypt_field_hex(const char *text, size_t max_len,
+                            char *out, size_t out_sz)
 {
-    size_t n = strlen(ssid);
-    if (n > 32) n = 32;
-    uint8_t enc[32];
-    cfg_xor((const uint8_t *)ssid, enc, n);
+    size_t n = strlen(text);
+    if (n > max_len) n = max_len;
+    uint8_t enc[64];
+    cfg_xor((const uint8_t *)text, enc, n);
     cfg_to_hex(enc, n, out, out_sz);
 }
 
@@ -263,7 +264,7 @@ void wifi_manager_get_status(char *buf, size_t buflen)
         tcpip_adapter_ip_info_t info;
         if (tcpip_adapter_get_ip_info(TCPIP_ADAPTER_IF_STA, &info) == ESP_OK)
             snprintf(ip_str, sizeof(ip_str), IPSTR, IP2STR(&info.ip));
-        encrypt_ssid_hex(s_connected_ssid, ssid_hex, sizeof(ssid_hex));
+        encrypt_field_hex(s_connected_ssid, 32, ssid_hex, sizeof(ssid_hex));
         int rssi = wifi_manager_get_rssi();
         snprintf(buf, buflen,
                  "# Mode: STA\r\n"
@@ -276,13 +277,16 @@ void wifi_manager_get_status(char *buf, size_t buflen)
         tcpip_adapter_ip_info_t info;
         if (tcpip_adapter_get_ip_info(TCPIP_ADAPTER_IF_AP, &info) == ESP_OK)
             snprintf(ip_str, sizeof(ip_str), IPSTR, IP2STR(&info.ip));
-        encrypt_ssid_hex(AP_SSID, ssid_hex, sizeof(ssid_hex));
+        char pass_hex[129];  /* max 63 bytes → 126 hex chars + NUL */
+        encrypt_field_hex(AP_SSID, 32, ssid_hex, sizeof(ssid_hex));
+        encrypt_field_hex(AP_PASS, 63, pass_hex, sizeof(pass_hex));
         snprintf(buf, buflen,
                  "# Mode: AP\r\n"
                  "# SSID: %s\r\n"
+                 "# AP Pass: %s\r\n"
                  "# IP: %s\r\n"
                  "# Status: ready\r\n",
-                 ssid_hex, ip_str);
+                 ssid_hex, pass_hex, ip_str);
     }
 }
 

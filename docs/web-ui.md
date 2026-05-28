@@ -98,6 +98,7 @@ Real-time log viewer:
 - Regex-based filtering
 - Timestamps on each entry
 - 500-line scrollback buffer
+- Downloadable log export as TXT or CSV
 - Auto-scroll with manual scroll lock
 
 ## Status Indicators

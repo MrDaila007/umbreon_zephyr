@@ -306,6 +306,8 @@ button:active{background:#475569}
 <span style="border-left:1px solid #334155;height:16px;margin:0 4px"></span>
 <label><input type="checkbox" id="cAu" checked> Auto&#8595;</label>
 <label><input type="checkbox" id="cTs" checked> Time</label>
+<select id="cDf" title="Download format"><option value="txt">TXT</option><option value="csv">CSV</option></select>
+<button onclick="cDl()" style="padding:4px 10px;font-size:11px">Download</button>
 <button onclick="cCl()" style="margin-left:auto;padding:4px 10px;font-size:11px">Clear</button>
 </div>
 <div id="cLog"></div>
@@ -737,29 +739,52 @@ var ti=null;
 function tt(m,t){var e=Q('T');e.textContent=m;e.className='toast '+(t||'inf')+' show';if(ti)clearTimeout(ti);ti=setTimeout(function(){e.classList.remove('show')},2000)}
 
 // --- Debug Console ---
-var cMx=500,cRx=null,cHs=[];var cHi=-1;
+var cMx=500,cMax=2000,cRx=null,cHs=[],cBuf=[];var cHi=-1;
+function cTm(d){return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+':'+('0'+d.getSeconds()).slice(-2)+'.'+('00'+d.getMilliseconds()).slice(-3)}
+function cTy(c){return c==='cr'?'telemetry':c==='cs'?'command':c==='ct'?'system':c==='cl'?'log':c==='cc'?'sent':'entry'}
+function cCv(v){return '"'+String(v).replace(/"/g,'""')+'"'}
 function cAl(msg,cls){
 var el=Q('cLog');if(!el)return;
+var now=new Date(),cl=cls||'cr';
+cBuf.push({t:now,c:cl,m:msg});
+while(cBuf.length>cMax)cBuf.shift();
 // Checkbox filter: cls = cr(telemetry), cs(command $), ct(system #), cl(log $L:), cc(sent)
-if(cls==='cr'&&!Q('cFt').checked)return;
-if(cls==='cs'&&!Q('cFc').checked)return;
-if(cls==='ct'&&!Q('cFs').checked)return;
-if(cls==='cl'&&!Q('cFl').checked)return;
-if(cls==='cc'&&!Q('cFx').checked)return;
+if(cl==='cr'&&!Q('cFt').checked)return;
+if(cl==='cs'&&!Q('cFc').checked)return;
+if(cl==='ct'&&!Q('cFs').checked)return;
+if(cl==='cl'&&!Q('cFl').checked)return;
+if(cl==='cc'&&!Q('cFx').checked)return;
 // Regex filter (applied on top of checkboxes)
 var rx=Q('cFr').value;
 if(rx){try{if(!cRx||cRx._s!==rx){cRx=new RegExp(rx,'i');cRx._s=rx}}catch(e){}
 if(cRx&&!cRx.test(msg))return}
 var s=document.createElement('span');
-s.className=cls||'cr';
-if(Q('cTs').checked){var d=new Date();s.textContent='['+('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+':'+('0'+d.getSeconds()).slice(-2)+'.'+('00'+d.getMilliseconds()).slice(-3)+'] '+msg+'\n'}
+s.className=cl;
+if(Q('cTs').checked){s.textContent='['+cTm(now)+'] '+msg+'\n'}
 else{s.textContent=msg+'\n'}
 el.appendChild(s);
 while(el.childNodes.length>cMx)el.removeChild(el.firstChild);
 if(Q('cAu').checked)el.scrollTop=el.scrollHeight;
 }
 function cFu(){cRx=null} // reset cached regex on input change
-function cCl(){Q('cLog').innerHTML=''}
+function cCl(){Q('cLog').innerHTML='';cBuf=[]}
+function cDl(){
+if(!cBuf.length){tt('No logs','err');return}
+var fmt=Q('cDf').value,data,mime,ext;
+if(fmt==='csv'){
+var rows=['time,type,message'];
+for(var i=0;i<cBuf.length;i++){var e=cBuf[i];rows.push([cCv(e.t.toISOString()),cCv(cTy(e.c)),cCv(e.m)].join(','))}
+data=rows.join('\n')+'\n';mime='text/csv';ext='csv';
+}else{
+data=cBuf.map(function(e){return '['+cTm(e.t)+'] ['+cTy(e.c)+'] '+e.m}).join('\n')+'\n';mime='text/plain';ext='txt';
+}
+var b=new Blob([data],{type:mime+';charset=utf-8'}),a=document.createElement('a');
+a.href=URL.createObjectURL(b);
+a.download='umbreon-log-'+new Date().toISOString().replace(/[:.]/g,'-')+'.'+ext;
+document.body.appendChild(a);a.click();
+setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},0);
+tt('Log downloaded','ok');
+}
 function cSn(){var inp=Q('cIn'),v=inp.value.trim();if(!v)return;S(v);cAl('> '+v,'cc');cHs.push(v);if(cHs.length>50)cHs.shift();cHi=-1;inp.value=''}
 function cSc(c){S(c);cAl('> '+c,'cc')}
 // Arrow key history in console input
@@ -806,4 +831,3 @@ setInterval(function(){S('$BAT');S('$RSSI')},5000);
 </script>
 </body>
 </html>)rawliteral";
-
