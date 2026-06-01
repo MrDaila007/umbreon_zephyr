@@ -56,7 +56,7 @@ static void ws_remove_client(int fd)
 
     g_ws_has_client = (count > 0);
     if (!g_ws_has_client) {
-        g_led_state = g_tcp_has_client ? LED_STATE_CLIENT_IDLE : LED_STATE_READY;
+        g_led_state = LED_STATE_READY;
     }
     ESP_LOGI(TAG, "WS client removed fd=%d (total=%d)", fd, count);
 }
@@ -188,7 +188,7 @@ static void ws_server_task(void *arg)
                     int fd = snapshot[i];
                     if (fd == -1 || !FD_ISSET(fd, &rfds)) continue;
 
-                    char frame_buf[TCP_CMD_SIZE];
+                    char frame_buf[CMD_SIZE];
                     uint16_t frame_len = 0;
                     fcntl(fd, F_SETFL, 0); /* blocking for frame read */
                     int ret = ws_recv_frame(fd, frame_buf, sizeof(frame_buf), &frame_len);
@@ -198,7 +198,7 @@ static void ws_server_task(void *arg)
                         ws_remove_client(fd);
                         close(fd);
                     } else if (frame_len > 0) {
-                        tcp_cmd_t cmd;
+                        cmd_t cmd;
                         cmd.len = frame_len;
                         memcpy(cmd.data, frame_buf, frame_len);
                         cmd.data[frame_len] = '\0';

@@ -34,9 +34,7 @@ static void dispatch_line(const char *line, uint16_t len)
     msg.data[len] = '\0';
     msg.len = len;
 
-    /* Non-blocking sends — drop if queues are full to avoid blocking UART RX */
-    xQueueSend(g_line_queue_tcp, &msg, 0);
-    xQueueSend(g_line_queue_ws,  &msg, 0);
+    xQueueSend(g_line_queue_ws, &msg, 0);
 }
 
 /* Handle one complete UART line (without trailing \r\n) */
@@ -84,7 +82,7 @@ static void handle_line(const char *line, uint16_t len)
  * Some commands are intercepted and handled by the bridge itself. */
 static void drain_cmd_queue(void)
 {
-    tcp_cmd_t cmd;
+    cmd_t cmd;
     while (xQueueReceive(g_cmd_queue, &cmd, 0) == pdTRUE) {
         /* Intercept $RSSI — respond with WiFi signal strength */
         if (cmd.len == 5 && memcmp(cmd.data, "$RSSI", 5) == 0) {

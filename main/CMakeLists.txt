@@ -3,7 +3,6 @@ idf_component_register(
         "main.c"
         "wifi_manager.c"
         "uart_driver.c"
-        "tcp_server.c"
         "http_server.c"
         "ws_server.c"
         "ws_handshake.c"

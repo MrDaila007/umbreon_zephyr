@@ -1,7 +1,6 @@
 #pragma once
 
 /* ── Server ports ──────────────────────────────────────────────────────────── */
-#define TCP_PORT        23
 #define HTTP_PORT       80
 #define WS_PORT         81
 
@@ -15,7 +14,7 @@
 /* ── Line/frame buffers ────────────────────────────────────────────────────── */
 #define UART_RING_SIZE  1024    /* internal UART driver ring buffer */
 #define UART_LINE_SIZE  512     /* max single UART → network line   */
-#define TCP_CMD_SIZE    256     /* max TCP/WS → UART command line   */
+#define CMD_SIZE        256     /* max WS → UART command line       */
 #define WS_FRAME_SIZE   640     /* max WS outbound text frame       */
 #define HTTP_CHUNK_SIZE 1024    /* HTTP response streaming chunk    */
 
@@ -26,7 +25,6 @@
 
 /* ── FreeRTOS task stacks (bytes) ──────────────────────────────────────────── */
 #define STACK_UART      2048
-#define STACK_TCP       3072
 #define STACK_HTTP      3072
 #define STACK_WS        4096
 #define STACK_LED       1024    /* needs room for gpio_config() + ESP_LOG printf */
@@ -34,13 +32,12 @@
 /* ── FreeRTOS task priorities ──────────────────────────────────────────────── */
 #define PRI_UART        10
 #define PRI_WS          7
-#define PRI_TCP         6
 #define PRI_HTTP        5
 #define PRI_LED         3
 
 /* ── Queue depths ──────────────────────────────────────────────────────────── */
 #define Q_LINE_DEPTH    8   /* uart_line_t items per broadcast queue */
-#define Q_CMD_DEPTH     4   /* tcp_cmd_t items in command queue      */
+#define Q_CMD_DEPTH     4   /* cmd_t items in command queue */
 
 /* ── WiFi timing (ms) ──────────────────────────────────────────────────────── */
 #define STA_TIMEOUT_MS  15000   /* per-network; worst case = 2 × 15s + AP */
