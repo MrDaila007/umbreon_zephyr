@@ -538,7 +538,7 @@ inp=document.createElement('input');inp.type='number';inp.id='p_'+k;inp.value=v;
 inp.step=FL[k]?'0.01':'1';
 }
 if(RO[k])inp.disabled=true;
-d.appendChild(lb);d.appendChild(inp);el.appendChild(d);
+d.appendChild(lb);if(TT[k]){var ic=document.createElement('span');ic.className='tt-icon';ic.textContent='ⓘ';ic.onclick=function(e){e.stopPropagation();var b=this.nextElementSibling;document.querySelectorAll('.tt-box.show').forEach(function(x){x.classList.remove('show')});b.classList.toggle('show');};var tb=document.createElement('div');tb.className='tt-box';tb.textContent=TT[k];d.appendChild(ic);d.appendChild(tb);}d.appendChild(inp);el.appendChild(d);
 }}
 var mnp=Q('p_MNP'),xnp=Q('p_XNP'),ntp=Q('p_NTP');
 if(mnp){cm=parseInt(mnp.value);Q('cMn').textContent=cm}
