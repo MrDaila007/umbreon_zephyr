@@ -32,7 +32,7 @@ button:active{background:#475569}
 .bn{background:#b91c1c;font-weight:700}.bn:active{background:#991b1b}
 .bb{background:#1d4ed8}.bb:active{background:#1e40af}
 .pm{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;margin:8px 0}
-.pi{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.pi{display:flex;align-items:center;justify-content:space-between;gap:4px;position:relative}
 .pi label{font-size:11px;color:#94a3b8;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pi input{width:68px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:4px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums}
 .pi input:focus{border-color:#3b82f6;outline:none}
@@ -62,6 +62,10 @@ button:active{background:#475569}
 .cP{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
 .cP button{padding:6px 10px;font-size:11px;background:#1e3a5f;border:1px solid #334155}
 .cP button:active{background:#2563eb}
+.tt-icon{color:#475569;cursor:pointer;margin-left:3px;font-size:10px;user-select:none;flex-shrink:0}
+.tt-icon:hover{color:#94a3b8}
+.tt-box{display:none;position:absolute;z-index:9;left:0;right:0;top:100%;margin-top:2px;padding:5px 8px;background:#1e2d4a;border:1px solid #3b82f6;border-radius:5px;font-size:10px;color:#93c5fd;line-height:1.4}
+.tt-box.show{display:block}
 </style>
 </head>
 <body>
@@ -488,20 +492,22 @@ var LB={FOD:'Front Obstacle',SOD:'Side Open',ACD:'All Close',CFD:'Close Front',
 KP:'PID Kp',KI:'PID Ki',KD:'PID Kd',MSP:'Min Spd \u00b5s',XSP:'Max Spd \u00b5s',BSP:'Min Rev \u00b5s',
 MNP:'Min Steer',XNP:'Max Steer',NTP:'Neutral',ENH:'Enc Holes',WDM:'Wheel Diam',
 LMS:'Loop ms',SPD1:'Spd Clear',SPD2:'Spd Block',SLW:'Spd Slew',KOP:'Kick %',KOM:'Kick ms',COE1:'Coef Clear',COE2:'Coef Block',
-WDD:'Wrong Dir',RCW:'Race CW',STK:'Stuck Thr',STL:'Stall Thr',IMR:'IMU Rot',SVR:'Srv Rev',CAL:'Calibrated',TGF:'Glitch \u00b5s',BEN:'Bat Monitor',BML:'Bat Mult',BLV:'Bat Low V',IMU:'IMU',DBG:'Debug',SNS:'Sensors',SMX:'Max Range'};
-var FL={KP:1,KI:1,KD:1,WDM:1,SPD1:1,SPD2:1,SLW:1,COE1:1,COE2:1,WDD:1,BML:1,BLV:1};
+WDD:'Wrong Dir',RCW:'Race CW',STK:'Stuck Thr',STL:'Stall Thr',IMR:'IMU Rot',SVR:'Srv Rev',CAL:'Calibrated',TGF:'Glitch \u00b5s',BEN:'Bat Monitor',BML:'Bat Mult',BLV:'Bat Low V',IMU:'IMU',DBG:'Debug',SNS:'Sensors',SMX:'Max Range',
+CKU:'Corner Kick \u00b5s',RBC:'Rev Brk Cmd',RDC:'Rev Drv Cmd',RBM:'Rev Brk ms',RDM:'Rev Drv ms',LBM:'Long Brk ms',LDM:'Long Drv ms',LFS:'Long Fwd Spd',LFM:'Long Fwd ms'};
+var FL={KP:1,KI:1,KD:1,WDM:1,SPD1:1,SPD2:1,SLW:1,COE1:1,COE2:1,WDD:1,BML:1,BLV:1,LFS:1};
 var BL={RCW:1,IMR:1,SVR:1,CAL:1,BEN:1,IMU:1,DBG:1};
 var RO={IMU:1,DBG:1,SNS:1,SMX:1},OR={};
 var GR=[
 ['\u26a0 Obstacles','FOD','SOD','ACD','CFD'],
-['\u23f1 Speed','SPD1','SPD2','SLW','KOP','KOM','MSP','XSP','BSP'],
+['\u23f1 Speed','SPD1','SPD2','SLW','KOP','KOM','CKU','MSP','XSP','BSP'],
 ['\u2699 PID','KP','KI','KD'],
 ['\u21c4 Steering','MNP','XNP','NTP','COE1','COE2'],
 ['\u23f2 Loop','LMS','STK','STL','WDD'],
 ['\u2638 Encoder','ENH','WDM','TGF'],
 ['\u2611 Flags','RCW','IMR','SVR','CAL','IMU','DBG'],
 ['\u26a1 Battery','BEN','BML','BLV'],
-['\u2b50 Sensor','SNS','SMX']
+['\u2b50 Sensor','SNS','SMX'],
+['\u21ba Maneuver','RBC','RDC','RBM','RDM','LBM','LDM','LFS','LFM']
 ];
 
 function pC(cfg){
