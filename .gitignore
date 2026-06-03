@@ -2,3 +2,5 @@ build/
 sdkconfig
 sdkconfig.old
 include/wifi_config.h
+.superpowers/
+docs/superpowers/
