@@ -549,6 +549,7 @@ if(msp){Q('eM').textContent=msp.value;Q('eS').value=msp.value;Q('eV').textConten
 tt('Config loaded','inf');
 }
 
+document.addEventListener('click',function(){document.querySelectorAll('.tt-box.show').forEach(function(x){x.classList.remove('show')});});
 function wP(){
 var inp=Q('P').querySelectorAll('input:not([disabled])'),a=[],i,k,nv;
 for(i=0;i<inp.length;i++){
