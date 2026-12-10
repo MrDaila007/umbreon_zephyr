@@ -78,6 +78,7 @@ button:active{background:#475569}
 <span id="nI" style="font-size:11px;color:#64748b;padding:2px 6px;background:#0f172a;border-radius:4px"></span>
 <span id="rssi" style="font-size:11px;font-weight:600;padding:2px 6px;background:#0f172a;border-radius:4px" class="hid"></span>
 <span class="bg stp" id="R">STOP</span>
+<span id="fwV" style="font-size:11px;color:#94a3b8;padding:2px 6px;background:#0f172a;border-radius:4px" class="hid"></span>
 <span id="bV" style="font-weight:600" class="hid">--V</span>
 <span style="color:#64748b" id="F">#0</span>
 </div>
@@ -185,6 +186,7 @@ button:active{background:#475569}
 <button onclick="mt('autotune')">Tune</button>
 <button onclick="mt('pidtune')">PID Tune</button>
 <button onclick="S('$TEST:reactive')">React</button>
+<button onclick="S('$BEEP')">Beep</button>
 <button onclick="mt('cal')">Calibrate</button>
 </div>
 <div class="bt" style="margin-top:4px">
@@ -326,6 +328,7 @@ button:active{background:#475569}
 <button onclick="cSc('$START')" style="background:#15803d">START</button>
 <button onclick="cSc('$STOP')" style="background:#b91c1c">STOP</button>
 <button onclick="cSc('$BAT')">BATTERY</button>
+<button onclick="cSc('$BEEP')">BEEP</button>
 </div>
 <div style="font-size:11px;color:#64748b;margin-top:6px">Diagnostics</div>
 <div class="cP">
@@ -351,6 +354,7 @@ button:active{background:#475569}
 <button onclick="cSc('$TEST:servo')">Servo</button>
 <button onclick="cSc('$TEST:taho')">Tacho</button>
 <button onclick="cSc('$TEST:reactive')">Reactive</button>
+<button onclick="cSc('$BEEP:1200,120')">Buzzer</button>
 <button onclick="if(confirm('Motor test — ESC will spin!'))cSc('$TEST:esc')">ESC ⚠</button>
 <button onclick="if(confirm('Motor test — wheels will spin!'))cSc('$TEST:speed')">Speed ⚠</button>
 <button onclick="if(confirm('Autotune — car will drive!'))cSc('$TEST:autotune')">Autotune ⚠</button>
@@ -436,6 +440,7 @@ if(lc.indexOf('$SET:')===0)tt('Write fail: '+r,'err');
 else tt('NAK: '+r,'err');
 }
 else if(l.indexOf('$CFG:')===0)pC(l.slice(5));
+else if(l.indexOf('$BOOT:')===0)pBoot(l.slice(6));
 else if(l==='$STS:RUN')sR(1);
 else if(l==='$STS:MONITOR')sR(2);
 else if(l==='$STS:STARTING')sR(3);
@@ -493,11 +498,11 @@ KP:'PID Kp',KI:'PID Ki',KD:'PID Kd',MSP:'Min Spd \u00b5s',XSP:'Max Spd \u00b5s',
 MNP:'Min Steer',XNP:'Max Steer',NTP:'Neutral',ENH:'Enc Holes',WDM:'Wheel Diam',
 LMS:'Loop ms',SPD1:'Spd Clear',SPD2:'Spd Block',SLW:'Spd Slew',KOP:'Kick %',KOM:'Kick ms',COE1:'Coef Clear',COE2:'Coef Block',
 WDD:'Wrong Dir',RCW:'Race CW',STK:'Stuck Thr',STL:'Stall Thr',IMR:'IMU Rot',SVR:'Srv Rev',CAL:'Calibrated',TGF:'Glitch \u00b5s',BEN:'Bat Monitor',BML:'Bat Mult',BLV:'Bat Low V',IMU:'IMU',DBG:'Debug',SNS:'Sensors',SMX:'Max Range',
-CKU:'Corner Kick \u00b5s',RBC:'Rev Brk Cmd',RDC:'Rev Drv Cmd',RBM:'Rev Brk ms',RDM:'Rev Drv ms',LBM:'Long Brk ms',LDM:'Long Drv ms',LFS:'Long Fwd Spd',LFM:'Long Fwd ms'};
+CKU:'Corner Kick \u00b5s',RBC:'Rev Brk Cmd',RDC:'Rev Drv Cmd',RBM:'Rev Brk ms',RDM:'Rev Drv ms',LBM:'Long Brk ms',LDM:'Long Drv ms',LFS:'Long Fwd Spd',LFM:'Long Fwd ms',FWV:'Firmware'};
 var FL={KP:1,KI:1,KD:1,WDM:1,SPD1:1,SPD2:1,SLW:1,COE1:1,COE2:1,WDD:1,BML:1,BLV:1,LFS:1};
 var BL={RCW:1,IMR:1,SVR:1,CAL:1,BEN:1,IMU:1,DBG:1};
 var TT={FOD:'Расстояние до препятствия спереди (см×10). Порог для экстренного разворота.',SOD:'Минимальное расстояние сбоку для оценки "путь открыт" (см×10).',ACD:'Если все датчики ближе этого значения — путь полностью закрыт (см×10).',CFD:'Близкое препятствие прямо — аварийный порог (см×10).',KP:'Пропорциональный коэффициент PID регулятора скорости.',KI:'Интегральный коэффициент PID регулятора скорости.',KD:'Дифференциальный коэффициент PID регулятора скорости.',MSP:'Минимальная команда ESC для движения вперёд (µs, 1000–2000).',XSP:'Максимальная команда ESC вперёд (µs, 1000–2000).',BSP:'Минимальная команда ESC для заднего хода (µs, 1000–2000).',KOP:'Стартовый буст: добавочный % от диапазона ESC на kick_ms мс.',KOM:'Длительность стартового буста (мс).',CKU:'Дополнительный импульс ESC при входе в поворот (µs).',MNP:'Минимальный угол сервы (°). Полный поворот влево.',XNP:'Максимальный угол сервы (°). Полный поворот вправо.',NTP:'Нейтральное положение сервы (°). Прямолинейное движение.',ENH:'Количество импульсов на один оборот колеса (магниты/дырки).',WDM:'Диаметр колеса (мм). Используется для расчёта скорости в м/с.',TGF:'Фильтр помех тахометра: импульсы короче этого значения игнорируются (µs).',LMS:'Период главного цикла управления (мс).',SPD1:'Целевая скорость при открытом пути (м/с).',SPD2:'Целевая скорость при заблокированном пути (м/с).',SLW:'Максимальная скорость нарастания уставки скорости (м/с²). 0 = мгновенно.',COE1:'Коэффициент рулевого управления при открытом пути.',COE2:'Коэффициент рулевого управления при заблокированном пути.',WDD:'Угол отклонения для детектирования неверного направления (°).',RCW:'Направление трассы: включено = по часовой стрелке.',STK:'Порог счётчика застревания. При достижении — манёвр объезда.',STL:'Порог счётчика остановки ESC. При достижении — манёвр разблокировки.',RBC:'ESC-команда торможения перед реверсом (µs, −1000..0).',RDC:'ESC-команда заднего хода при коротком манёвре (µs, −1000..0).',RBM:'Время подачи тормозного импульса ESC перед задним ходом (мс).',RDM:'Длительность заднего хода при коротком манёвре (мс).',LBM:'Время торможения перед задним ходом в длинном манёвре (мс).',LDM:'Длительность заднего хода в длинном манёвре (мс).',LFS:'Ограничение скорости при движении вперёд в длинном манёвре (м/с).',LFM:'Длительность движения вперёд в длинном манёвре (мс).',IMR:'Повернуть IMU на 180°. Включить если гироскоп установлен перевёрнуто.',SVR:'Инвертировать направление сервы.',CAL:'Флаг калибровки ESC. Установить после процедуры калибровки.',BEN:'Включить мониторинг напряжения аккумулятора.',BML:'Множитель для пересчёта АЦП в вольты. Зависит от делителя напряжения.',BLV:'Порог низкого заряда аккумулятора (В). При достижении — предупреждение.'};
-var RO={IMU:1,DBG:1,SNS:1,SMX:1},OR={};
+var RO={IMU:1,DBG:1,SNS:1,SMX:1,FWV:1},ST={FWV:1},OR={};
 var GR=[
 ['\u26a0 Obstacles','FOD','SOD','ACD','CFD'],
 ['\u23f1 Speed','SPD1','SPD2','SLW','KOP','KOM','CKU','MSP','XSP','BSP'],
@@ -508,8 +513,27 @@ var GR=[
 ['\u2611 Flags','RCW','IMR','SVR','CAL','IMU','DBG'],
 ['\u26a1 Battery','BEN','BML','BLV'],
 ['\u2b50 Sensor','SNS','SMX'],
+['Firmware','FWV'],
 ['\u21ba Maneuver','RBC','RDC','RBM','RDM','LBM','LDM','LFS','LFM']
 ];
+
+function uFW(v,subj,rst){
+var el=Q('fwV');if(!el||!v)return;
+el.classList.remove('hid');
+el.textContent=v;
+var t='Firmware '+v;
+if(rst)t+=' | reset '+rst;
+if(subj)t+=' | '+subj;
+el.title=t;
+}
+
+function pBoot(d){
+var m=d.match(/(?:^|,)SNS=(\d+)/);if(m)dSn(parseInt(m[1]));
+var fw=(m=d.match(/(?:^|,)FW=([^,]+)/))?m[1].trim():'';
+var rst=(m=d.match(/(?:^|,)RST=([^,]+)/))?m[1].trim():'';
+var subj=(m=d.match(/(?:^|,)SUBJ=(.*)$/))?m[1].trim():'';
+if(fw)uFW(fw,subj,rst);
+}
 
 function pC(cfg){
 var el=Q('P');el.innerHTML='';OR={};
@@ -517,6 +541,7 @@ var vals={},ps=cfg.split(','),i,kv;
 for(i=0;i<ps.length;i++){kv=ps[i].split('=');if(kv.length>=2){vals[kv[0]]=kv[1];OR[kv[0]]=kv[1]}}
 // Detect sensor count from SNS config value
 if(vals['SNS']){var ns=parseInt(vals['SNS']);if(ns>0)dSn(ns)}
+if(vals['FWV'])uFW(vals['FWV']);
 for(var g=0;g<GR.length;g++){
 var grp=GR[g],name=grp[0];
 var hdr=document.createElement('div');
@@ -534,7 +559,7 @@ if(BL[k]){
 inp=document.createElement('input');inp.type='checkbox';inp.id='p_'+k;inp.checked=parseInt(v)!==0;
 inp.style.cssText='width:20px;height:20px;accent-color:#3b82f6';
 }else{
-inp=document.createElement('input');inp.type='number';inp.id='p_'+k;inp.value=v;
+inp=document.createElement('input');inp.type=ST[k]?'text':'number';inp.id='p_'+k;inp.value=v;
 inp.step=FL[k]?'0.01':'1';
 }
 if(RO[k])inp.disabled=true;

@@ -76,6 +76,7 @@ Hardware test buttons:
 | Autotune | `$TEST:autotune` | PID autotune (wheels up) |
 | PID Tune | `$TEST:pidtune` | On-track step ID + IMC/PI suggestions |
 | Reactive | `$TEST:reactive` | Reactive steering test |
+| Beep | `$BEEP` | GP18 piezo buzzer chime |
 | Calibrate | `$TEST:cal` | ESC calibration |
 
 ### Manual Drive
@@ -100,12 +101,14 @@ Real-time log viewer:
 - 500-line scrollback buffer
 - Downloadable log export as TXT or CSV
 - Auto-scroll with manual scroll lock
+- Quick command buttons include `$BEEP` and `$BEEP:1200,120`
 
 ## Status Indicators
 
 - **WiFi status**: Mode (STA/AP), SSID, IP address
 - **RSSI bars**: Signal strength indicator (STA mode only)
 - **Battery voltage**: Parsed from `$BAT:` messages
+- **Firmware version**: Parsed from `$BOOT` metadata or `$GET` field `FWV`
 - **Connection dot**: Green when WebSocket is connected, red when disconnected
 
 ## WebSocket Reconnection
