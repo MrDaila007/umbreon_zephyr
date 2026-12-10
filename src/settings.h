@@ -99,11 +99,7 @@ struct car_settings {
 #define IDX_HARD_LEFT       5
 #define MAX_SENSOR_RANGE    2000  /* cm×10 (200 cm) */
 
-/* Default thresholds (cm×10) — tighter for short-range VL53L0X */
-#define DEFAULT_FOD         800
-#define DEFAULT_SOD         600
-#define DEFAULT_ACD         400
-#define DEFAULT_CFD         200    /* 20 cm */
+/* Setting defaults and limits live in shared/settings_params.def. */
 
 #define WRONG_DETECT_IMU      0
 #define WRONG_DETECT_SENSOR   1
