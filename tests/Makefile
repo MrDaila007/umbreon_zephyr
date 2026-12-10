@@ -32,6 +32,8 @@ $(PRODUCTION_TESTS): %: %.c $(PRODUCTION_DEPS) settings_cases.h settings_golden.
 	$(CC) $(CFLAGS) $(HOST_FAKE_FLAGS) -o $@ $< fakes/fake_zephyr.c $(if $(filter-out test_settings test_settings_table,$@),../src/settings_validation.c,) $(LDFLAGS) $(HOST_FAKE_LDFLAGS)
 
 test-host: test_unit $(PRODUCTION_TESTS)
+	@python3 ../tools/test_gen_settings.py
+	@python3 ../tools/gen_settings.py --check
 	@./test_unit
 	@set -e; for test in $(PRODUCTION_TESTS); do ./$$test; done
 

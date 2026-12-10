@@ -13,14 +13,19 @@ function extractScript() {
   return m.map(x => x[1]).join('\n');
 }
 
-function makeElement(id, registry) {
+function makeElement(id, registry, tagName) {
   const classes = new Set();
   const listeners = {};
   let elId = id;
+  let html = '';
+  const descendants = el => el.children.flatMap(c => [c, ...descendants(c)]);
   const base = {
+    tagName: tagName || '',
     get id() { return elId; },
     set id(v) { elId = v; if (registry) registry[v] = base; },
-    textContent: '', innerHTML: '', value: '', checked: false, disabled: false,
+    get innerHTML() { return html; },
+    set innerHTML(v) { html = v; if (v === '') base.children.length = 0; },
+    textContent: '', value: '', checked: false, disabled: false,
     title: '', type: '', min: '', max: '', step: '', children: [],
     style: new Proxy({}, { get: (t, k) => (k in t ? t[k] : ''), set: (t, k, v) => ((t[k] = v), true) }),
     classList: {
@@ -37,7 +42,12 @@ function makeElement(id, registry) {
     scrollTop: 0, scrollHeight: 0, clientHeight: 0, width: 200, height: 200,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 200 }),
     getContext: () => new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => ({ width: 0 })), set: (t, k, v) => ((t[k] = v), true) }),
-    querySelector: () => makeElement('q'), querySelectorAll: () => [],
+    querySelector: () => makeElement('q'),
+    /* Only what the settings panel uses: 'input' and 'input:not([disabled])'. */
+    querySelectorAll: sel => (/^input/.test(sel)
+      ? descendants(base).filter(e => e.tagName === 'input' &&
+          !(/:not\(\[disabled\]\)/.test(sel) && e.disabled))
+      : []),
     setAttribute() {}, getAttribute: () => null, remove() {},
   };
   return base;
@@ -51,7 +61,7 @@ function load() {
   const addTimer = (fn, ms, every) => { const id = ++seq; timers.set(id, { fn, at: now + Math.max(0, ms | 0), every }); return id; };
   const document = {
     getElementById: id => (els[id] = els[id] || makeElement(id, els)),
-    createElement: tag => makeElement('<' + tag + '>', els),
+    createElement: tag => makeElement('<' + tag + '>', els, tag),
     addEventListener() {}, body: makeElement('body'), documentElement: makeElement('html'),
     querySelector: () => makeElement('q'), querySelectorAll: () => [], hidden: false,
   };

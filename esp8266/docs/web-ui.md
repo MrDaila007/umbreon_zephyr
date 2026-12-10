@@ -43,16 +43,17 @@ learning (`$TRK`), so there are no record/save/race controls.
 ### Settings
 
 Expanded by default (click the **Settings** header to collapse). After **Read**
-(`$GET`), fields are grouped (obstacles, speed, PID, steering, loop, encoder,
-**battery**, flags, sensor meta).
+(`$GET`), every settable key is shown in the same groups as the car's OLED
+menu (Obstacles, PID, Speed/ESC, Steering, Tachometer, Control, Navigation,
+Maneuver, Hardware), plus a read-only **Info** group (`IMU`, `DBG`, `SNS`,
+`SMX`, `FWV`). Numeric inputs carry the car's accepted range as `min`/`max`,
+and each tooltip ends with that range.
 
-Notable keys:
-
-- **SPD1 / SPD2 / SLW** — cruise speeds (m/s) and setpoint slew (m/s per second; `0` = instant)
-- **KOP / KOM** — start kick (% of ESC span / ms; `KOP=0` off)
-- **MSP / XSP / BSP** — ESC µs limits
-- **KP / KI / KD** — speed PID
-- **⚡ Battery** — **BEN** (monitor on/off), **BML**, **BLV**
+Labels, kinds, ranges and tooltips are not edited here: they come from
+`shared/settings_params.def` (repository root), which also drives the car's
+validation and OLED menu. After editing it run `python3 tools/gen_settings.py`;
+it rewrites the `var SP=[...]` block between `// <settings-params>` markers in
+`main/web_ui.cpp`. `make test` fails while that block is stale.
 
 Workflow: **Read** → edit → **Write** (`$SET:...`) → **Save EE** (`$SAVE`) on the Pico.
 

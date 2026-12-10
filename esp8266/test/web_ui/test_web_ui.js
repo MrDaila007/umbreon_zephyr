@@ -125,6 +125,65 @@ test('no $TRK commands (the car has no track learning)', () => {
   assert.ok(!/\$TRK/.test(src));
 });
 
+/* $CFG carrying every settable key of the generated table at its lower limit,
+ * plus the read-only tail the car appends. */
+function fullCfg(u) {
+  const kv = [];
+  for (const [, params] of u.ctx.SP) for (const [k, , lo] of params) kv.push(k + '=' + lo);
+  return '$CFG:' + kv.join(',') + ',IMU=1,DBG=1,SNS=6,SMX=2000,FWV=2.0.14';
+}
+
+test('settings panel shows every $SET key of the shared table with its range', () => {
+  const u = load();
+  const keys = u.ctx.SP.flatMap(g => g[1].map(p => p[0]));
+  assert.strictEqual(keys.length, 50);
+  for (const k of ['WDT', 'WMT', 'WST', 'BSM', 'BPS', 'BFS', 'BFM']) assert.ok(keys.includes(k), k);
+  u.rx(fullCfg(u));
+  for (const [, params] of u.ctx.SP) {
+    for (const [k, t, lo, hi] of params) {
+      const inp = u.els['p_' + k];
+      assert.ok(inp, 'no input for ' + k);
+      assert.strictEqual(inp.disabled, false, k);
+      if (t === 'b') { assert.strictEqual(inp.type, 'checkbox', k); continue; }
+      assert.strictEqual(inp.type, 'number', k);
+      assert.strictEqual(String(inp.min), String(lo), k + ' min');
+      assert.strictEqual(String(inp.max), String(hi), k + ' max');
+      assert.strictEqual(String(inp.step), t === 'f' ? 'any' : '1', k + ' step');
+    }
+  }
+  assert.ok(/-10000/.test(u.ctx.TT.WST) && /10000/.test(u.ctx.TT.WST), u.ctx.TT.WST);
+});
+
+test('read-only $CFG keys are shown disabled and never written', () => {
+  const u = load();
+  u.rx(fullCfg(u));
+  for (const k of ['IMU', 'DBG', 'SNS', 'SMX', 'FWV']) {
+    assert.ok(u.els['p_' + k], 'no input for ' + k);
+    assert.strictEqual(u.els['p_' + k].disabled, true, k);
+  }
+  u.els.p_FWV.value = '9.9.9';
+  u.clearSent();
+  u.ctx.wP();
+  assert.strictEqual(count(u, /^\$SET:/), 0, JSON.stringify(u.sent));
+});
+
+test('Write sends only changed keys, including the formerly hidden ones', () => {
+  const u = load();
+  u.rx(fullCfg(u));
+  u.els.p_WST.value = '-15';
+  u.els.p_BFS.value = '1.5';
+  u.els.p_RCW.checked = true;
+  u.clearSent();
+  u.ctx.wP();
+  assert.deepStrictEqual(u.sent, ['$SET:RCW=1,WST=-15,BFS=1.5']);
+});
+
+test('generated table in web_ui.cpp is up to date with settings_params.def', () => {
+  const r = require('child_process').spawnSync('python3',
+    [path.join(__dirname, '../../../tools/gen_settings.py'), '--check'], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stderr);
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { fn(); console.log('PASS ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + e.message.split('\n')[0]); }

@@ -437,58 +437,66 @@ $SAVE
 Sensor distance units match `$SNS` output and current firmware constants
 (`cm x 10`; `9999` means no wall / out of range in telemetry paths).
 
-| Key | Description | Default | Unit / range |
-|-----|-------------|---------|--------------|
-| FOD | Front obstacle threshold; selects blocked speed/steering when a front sensor is closer | 800 | sensor units |
-| SOD | Side-open threshold; if both sides are open, wall-follow bias is used | 600 | sensor units |
-| ACD | All-close threshold; if all sensors are close, wall-follow bias is used | 400 | sensor units |
-| CFD | Close-front threshold used by stuck detection | 200 | sensor units |
-| KP | PID proportional gain | 66.4 | float |
-| KI | PID integral gain | 243.5 | float |
-| KD | PID derivative gain | 4.16 | float |
-| MSP | Minimum forward ESC pulse; PID feedforward floor / motor dead-zone compensation | 1540 | µs, 1500-2000 |
-| XSP | Maximum forward ESC pulse; final PID output clamp | 1600 | µs, 1500-2000 |
-| BSP | Reverse ESC pulse used by direct `car_write_speed(-x)` mapping endpoint | 1460 | µs, 1000-1500 |
-| MNP | Servo angle at full left command | 60 | degrees, 0-180 |
-| XNP | Servo angle at full right command | 120 | degrees, 0-180 |
-| NTP | Servo neutral angle | 90 | degrees, 0-180 |
-| ENH | Encoder holes (magnets) per wheel revolution | 2 | count |
-| WDM | Wheel diameter used for speed/distance from tachometer | 0.060 | meters |
-| LMS | Control loop period | 40 | ms, min 10 |
-| SPD1 | Target speed when path ahead is clear | 0.48 | m/s |
-| SPD2 | Target speed when front obstacle logic selects blocked/slow mode | 0.32 | m/s |
-| SLW | PID setpoint slew limit; `0` disables smoothing | 0.85 | m/s per s |
-| KOP | Start-kick strength; percent of forward ESC span `(XSP - 1500)` | 18.0 | %, 0-80 |
-| KOM | Start-kick duration after forward command from rest | 300 | ms, 0-5000 |
-| CKU | Extra launch ESC microseconds at full steering lock while speed is below ~0.12 m/s | 30 | µs, 0-120 |
-| COE1 | Steering coefficient when path is clear | 0.28 | float |
-| COE2 | Steering coefficient when front is blocked | 0.65 | float |
-| WDD | Wrong-direction heading threshold before long recovery maneuver | 120.0 | degrees |
-| RCW | Race direction flag: `1` clockwise, `0` counter-clockwise | 1 | bool |
-| STK | Stuck counter threshold before short reverse escape | 8 | control ticks |
-| STL | Stall counter threshold for stall state reporting | 50 | control ticks |
-| RBC | Reverse brake command for ESC brake phase | -250 | raw speed cmd, -1000..0 |
-| RDC | Reverse drive command after brake-neutral phase | -380 | raw speed cmd, -1000..0 |
-| RBM | Reverse brake phase duration | 650 | ms, 0-5000 |
-| RDM | Short reverse drive phase timeout | 2600 | ms, 0-5000 |
-| LBM | Long/wrong-direction reverse brake phase duration | 1100 | ms, 0-5000 |
-| LDM | Long/wrong-direction reverse drive phase timeout | 2400 | ms, 0-5000 |
-| LFS | Long/wrong-direction final forward speed cap; actual target is `min(SPD2, LFS)` | 0.18 | m/s, 0-2 |
-| LFM | Long/wrong-direction final forward phase duration | 550 | ms, 0-5000 |
-| WDT | Wrong-direction detection source: `0` IMU heading (integrated yaw, threshold `WDD`), `1` side-sensor balance (threshold `WST`) | 0 | enum 0-1 |
-| WMT | Wrong-direction maneuver: `0` long reverse (`LBM`/`LDM`/`LFS`/`LFM`), `1` burst turn (`BSM`/`BPS`/`BFS`/`BFM`) | 0 | enum 0-1 |
-| WST | Side-sensor wrong-direction threshold (`WDT=1`); compared with the accumulated left/right balance, sign follows `RCW` | -20.0 | float, -10000..10000 |
-| BSM | Burst maneuver: stop phase duration | 100 | ms, 0-5000 |
-| BPS | Burst maneuver: full-lock pre-steer duration before driving | 20 | ms, 0-5000 |
-| BFS | Burst maneuver: forward speed | 2.5 | m/s, 0-5 |
-| BFM | Burst maneuver: forward phase duration | 900 | ms, 0-5000 |
-| IMR | IMU rotate flag used by navigation orientation | 1 | bool |
-| SVR | Reverse servo command direction | 0 | bool |
-| CAL | ESC calibrated flag | 0 | bool |
-| BEN | Battery monitoring enabled flag | 0 | bool |
-| BML | Battery voltage multiplier for ADC divider calibration | 4.85 | float |
-| BLV | Battery low voltage threshold | 6.0 | volts |
-| TGF | Tachometer glitch reject threshold | 500 | µs, 1-500 |
+<!-- settings-params:begin -->
+| Key | Description | Default | Range | Unit |
+|-----|-------------|---------|-------|------|
+| FOD | Front obstacle threshold; selects blocked speed/steering when a front sensor is closer | 800 | 10..2000 | cm×10 |
+| SOD | Side-open threshold; if both sides are open, wall-follow bias is used | 600 | 10..2000 | cm×10 |
+| ACD | All-close threshold; if all sensors are close, wall-follow bias is used | 400 | 10..2000 | cm×10 |
+| CFD | Close-front threshold used by stuck detection | 200 | 10..2000 | cm×10 |
+| KP | PID proportional gain | 66.4 | 0..5000 |  |
+| KI | PID integral gain | 243.5 | 0..10000 |  |
+| KD | PID derivative gain | 4.16 | 0..2000 |  |
+| MSP | Minimum forward ESC pulse; PID feedforward floor / motor dead-zone compensation | 1540 | 1500..2000 | µs |
+| XSP | Maximum forward ESC pulse; final PID output clamp | 1600 | 1500..2000 | µs |
+| BSP | Reverse ESC pulse used by direct `car_write_speed(-x)` mapping endpoint | 1460 | 1000..1500 | µs |
+| KOP | Start-kick strength; percent of forward ESC span `(XSP - 1500)` | 18.0 | 0..80 | % |
+| KOM | Start-kick duration after forward command from rest | 300 | 0..5000 | ms |
+| CKU | Extra launch ESC microseconds at full steering lock while speed is below ~0.12 m/s | 30 | 0..120 | µs |
+| MNP | Servo angle at full left command | 60 | 0..180 | ° |
+| XNP | Servo angle at full right command | 120 | 0..180 | ° |
+| NTP | Servo neutral angle | 90 | 0..180 | ° |
+| ENH | Encoder holes (magnets) per wheel revolution | 2 | 1..2000 | count |
+| WDM | Wheel diameter used for speed/distance from tachometer | 0.060 | 0.01..1 | m |
+| TGF | Tachometer glitch reject threshold | 500 | 1..500 | µs |
+| LMS | Control loop period | 40 | 10..1000 | ms |
+| SPD1 | Target speed when path ahead is clear | 0.48 | 0..5 | m/s |
+| SPD2 | Target speed when front obstacle logic selects blocked/slow mode | 0.32 | 0..5 | m/s |
+| SLW | PID setpoint slew limit; `0` disables smoothing | 0.85 | 0..20 | m/s² |
+| COE1 | Steering coefficient when path is clear | 0.28 | 0..5 |  |
+| COE2 | Steering coefficient when front is blocked | 0.65 | 0..5 |  |
+| WDD | Wrong-direction heading threshold before long recovery maneuver | 120.0 | 1..360 | ° |
+| RCW | Race direction flag: `1` clockwise, `0` counter-clockwise | 1 | 0/1 | bool |
+| STK | Stuck counter threshold before short reverse escape | 8 | 0..1000 | ticks |
+| STL | Stall counter threshold for stall state reporting | 50 | 0..1000 | ticks |
+| WDT | Wrong-direction detection source: `0` IMU heading (integrated yaw, threshold `WDD`), `1` side-sensor balance (threshold `WST`) | 0 | 0/1 | enum |
+| WMT | Wrong-direction maneuver: `0` long reverse (`LBM`/`LDM`/`LFS`/`LFM`), `1` burst turn (`BSM`/`BPS`/`BFS`/`BFM`) | 0 | 0/1 | enum |
+| WST | Side-sensor wrong-direction threshold (`WDT=1`); compared with the accumulated left/right balance, sign follows `RCW` | -20.0 | -10000..10000 |  |
+| RBC | Reverse brake command for ESC brake phase | -250 | -1000..0 | speed cmd |
+| RDC | Reverse drive command after brake-neutral phase | -380 | -1000..0 | speed cmd |
+| RBM | Reverse brake phase duration | 650 | 0..5000 | ms |
+| RDM | Short reverse drive phase timeout | 2600 | 0..5000 | ms |
+| LBM | Long/wrong-direction reverse brake phase duration | 1100 | 0..5000 | ms |
+| LDM | Long/wrong-direction reverse drive phase timeout | 2400 | 0..5000 | ms |
+| LFS | Long/wrong-direction final forward speed cap; actual target is `min(SPD2, LFS)` | 0.18 | 0..2 | m/s |
+| LFM | Long/wrong-direction final forward phase duration | 550 | 0..5000 | ms |
+| BSM | Burst maneuver: stop phase duration | 100 | 0..5000 | ms |
+| BPS | Burst maneuver: full-lock pre-steer duration before driving | 20 | 0..5000 | ms |
+| BFS | Burst maneuver: forward speed | 2.5 | 0..5 | m/s |
+| BFM | Burst maneuver: forward phase duration | 900 | 0..5000 | ms |
+| IMR | IMU rotate flag used by navigation orientation | 1 | 0/1 | bool |
+| SVR | Reverse servo command direction | 0 | 0/1 | bool |
+| CAL | ESC calibrated flag | 0 | 0/1 | bool |
+| BEN | Battery monitoring enabled flag | 0 | 0/1 | bool |
+| BML | Battery voltage multiplier for ADC divider calibration | 4.85 | 0.1..20 |  |
+| BLV | Battery low voltage threshold | 6.0 | 0.1..20 | V |
+<!-- settings-params:end -->
+
+The table is generated from `shared/settings_params.def` by
+`python3 tools/gen_settings.py`; edit the `.def` file, not the table. The same
+file feeds the car's validation, defaults, `$CFG` reply and OLED menu, and the
+ESP8266 web UI. "Range" is inclusive and enforced by `$SET`; `0/1` entries are
+switches.
 
 Read-only keys appended on `$GET` (not writable via `$SET`): `IMU`, `DBG`, `SNS`,
 `SMX`, `FWV`.
