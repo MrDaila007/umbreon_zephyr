@@ -240,7 +240,7 @@ button:active{background:#475569}
 </div>
 <div style="text-align:center;font-size:11px;color:#64748b;margin-top:2px"><span id="jI">Joystick: 0, 0.0</span></div>
 <div class="sr"><label>Steer</label><input type="range" id="dS" min="-1000" max="1000" step="50" value="0" disabled><span class="sv" id="dSV">0</span></div>
-<div class="sr"><label>Speed</label><input type="range" id="dV" min="-3.0" max="3.0" step="0.1" value="0" disabled><span class="sv" id="dVV">0.0</span></div>
+<div class="sr"><label>Speed</label><input type="range" id="dV" min="0" max="3.0" step="0.1" value="0" disabled><span class="sv" id="dVV">0.0</span></div>
 <div class="bt">
 <button class="bg0" id="dG" onclick="dO()" disabled>Drive</button>
 <button class="bn" onclick="dX()">Release</button>
@@ -656,6 +656,7 @@ if(!en){jA=false;jD(0,0);dX()}
 function dO(){if(di||!Q('dE').checked)return;di=setInterval(function(){
 var st=parseInt(Q('dS').value),sp=parseFloat(Q('dV').value);
 if(Q('aC').checked&&gS.length>=sn){var r=cA(st,sp);st=r[0];sp=r[1]}
+if(!(sp>=0))sp=0; /* reverse unsupported by the car: $NAK:bad_drv would let the 500 ms timeout stop it */
 S('$DRV:'+st+','+sp)
 },200)}
 function dX(){if(di){clearInterval(di);di=null}S('$DRV:0,0');dC();jD(0,0)}
@@ -691,7 +692,7 @@ function jU(dx,dy){
 var st=Math.round(dx*1000/50)*50;
 st=Math.max(-1000,Math.min(1000,st));
 var sp=Math.round(dy*5)/10;
-sp=Math.max(-0.5,Math.min(0.5,sp));
+sp=Math.max(0,Math.min(0.5,sp)); /* no reverse: car $DRV accepts 0..5 m/s only */
 Q('dS').value=st;Q('dSV').textContent=st;
 Q('dV').value=sp;Q('dVV').textContent=sp.toFixed(1);
 Q('jI').textContent='Joystick: '+st+', '+sp.toFixed(1);
