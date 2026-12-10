@@ -37,6 +37,8 @@
 #include <string.h>
 #include "wifi_cipher.h"
 #include <stdarg.h>
+#include <errno.h>
+#include <math.h>
 
 LOG_MODULE_REGISTER(wifi_cmd, LOG_LEVEL_INF);
 
@@ -78,13 +80,6 @@ static volatile uint16_t ovf_tail;  /* written by ISR only */
 static volatile bool log_on;
 
 /* ─── WiFi connection state (parsed from ESP #WIFISTATUS replies) ────────── */
-static volatile bool ws_ready;
-static volatile bool ws_is_ap;
-static volatile int  ws_rssi;
-static char ws_ssid[64];
-static char ws_ip[20];
-static char ws_ap_pass[64];
-
 /* ─── Thread ──────────────────────────────────────────────────────────────── */
 static K_THREAD_STACK_DEFINE(wifi_stack, CONFIG_APP_WIFI_CMD_STACK_SIZE);
 static struct k_thread wifi_thread_data;
@@ -96,58 +91,7 @@ static struct k_thread debug_uart_thread_data;
 
 static K_MUTEX_DEFINE(debug_uart_tx_mutex);
 
-static void parse_wifi_status_line(const char *line)
-{
-	/* line format: "# Key:  value" (from wifi_manager_get_status on ESP) */
-	const char *rest = line + 2; /* skip leading "# " */
-	if (strncmp(rest, "Mode:", 5) == 0) {
-		const char *val = rest + 5;
-		while (*val == ' ') val++;
-		ws_is_ap = (strncmp(val, "AP", 2) == 0);
-	} else if (strncmp(rest, "RSSI:", 5) == 0) {
-		const char *val = rest + 5;
-		while (*val == ' ') val++;
-		ws_rssi = atoi(val);
-	} else if (strncmp(rest, "Status:", 7) == 0) {
-		const char *val = rest + 7;
-		while (*val == ' ') val++;
-		ws_ready = (strncmp(val, "ready", 5) == 0);
-	} else if (strncmp(rest, "SSID:", 5) == 0) {
-		const char *val = rest + 5;
-		while (*val == ' ') val++;
-		uint8_t raw[32];
-		int n = cfg_from_hex(val, raw, sizeof(raw));
-		if (n > 0) {
-			cfg_xor(raw, (uint8_t *)ws_ssid, n);
-			ws_ssid[n] = '\0';
-		}
-	} else if (strncmp(rest, "IP:", 3) == 0) {
-		const char *val = rest + 3;
-		while (*val == ' ') val++;
-		strncpy(ws_ip, val, sizeof(ws_ip) - 1);
-		ws_ip[sizeof(ws_ip) - 1] = '\0';
-	} else if (strncmp(rest, "AP Pass:", 8) == 0) {
-		const char *val = rest + 8;
-		while (*val == ' ') val++;
-		uint8_t raw[63];
-		int n = cfg_from_hex(val, raw, sizeof(raw));
-		if (n > 0) {
-			cfg_xor(raw, (uint8_t *)ws_ap_pass, n);
-			ws_ap_pass[n] = '\0';
-		}
-	}
-}
-
 static void dispatch_command(const char *line);
-
-/* After loading/resetting config, sync the tach glitch filter with the
- * (potentially changed) setting value. */
-static void sync_tach_glitch_filter(void)
-{
-	struct car_settings c;
-	settings_get_copy(&c);
-	taho_set_glitch_filter_us((uint32_t)c.tach_glitch_filter_us);
-}
 
 /* ─── Async command worker (long-running commands) ──────────────────────── */
 static K_THREAD_STACK_DEFINE(wifi_async_stack, CONFIG_APP_WIFI_ASYNC_STACK_SIZE);
@@ -427,78 +371,6 @@ static void uart_isr(const struct device *dev, void *user_data)
 
 /* ─── SET command parser ──────────────────────────────────────────────────── */
 
-/* Must be called under settings_lock(). Writes directly to global cfg. */
-static bool parse_set_pair(const char *pair)
-{
-	const char *eq = strchr(pair, '=');
-	if (!eq) {
-		return false;
-	}
-
-	char key[8];
-	int klen = eq - pair;
-	if (klen <= 0 || klen >= (int)sizeof(key)) {
-		return false;
-	}
-	memcpy(key, pair, klen);
-	key[klen] = '\0';
-	const char *val = eq + 1;
-
-	if      (strcmp(key, "FOD")  == 0) cfg.front_obstacle_dist = CLAMP(atoi(val), 10, MAX_SENSOR_RANGE);
-	else if (strcmp(key, "SOD")  == 0) cfg.side_open_dist      = CLAMP(atoi(val), 10, MAX_SENSOR_RANGE);
-	else if (strcmp(key, "ACD")  == 0) cfg.all_close_dist      = CLAMP(atoi(val), 10, MAX_SENSOR_RANGE);
-	else if (strcmp(key, "CFD")  == 0) cfg.close_front_dist    = CLAMP(atoi(val), 10, MAX_SENSOR_RANGE);
-	else if (strcmp(key, "KP")   == 0) cfg.pid_kp              = strtof(val, NULL);
-	else if (strcmp(key, "KI")   == 0) cfg.pid_ki              = strtof(val, NULL);
-	else if (strcmp(key, "KD")   == 0) cfg.pid_kd              = strtof(val, NULL);
-	else if (strcmp(key, "MSP")  == 0) cfg.min_speed           = CLAMP(atoi(val), 1000, 2000);
-	else if (strcmp(key, "XSP")  == 0) cfg.max_speed           = CLAMP(atoi(val), 1000, 2000);
-	else if (strcmp(key, "BSP")  == 0) cfg.min_bspeed          = CLAMP(atoi(val), 1000, 2000);
-	else if (strcmp(key, "MNP")  == 0) cfg.min_point           = CLAMP(atoi(val), 0, 180);
-	else if (strcmp(key, "XNP")  == 0) cfg.max_point           = CLAMP(atoi(val), 0, 180);
-	else if (strcmp(key, "NTP")  == 0) cfg.neutral_point       = CLAMP(atoi(val), 0, 180);
-	else if (strcmp(key, "ENH")  == 0) cfg.encoder_holes       = MAX(atoi(val), 1);
-	else if (strcmp(key, "WDM")  == 0) cfg.wheel_diam_m        = strtof(val, NULL);
-	else if (strcmp(key, "LMS")  == 0) cfg.loop_ms             = MAX(atoi(val), 10);
-	else if (strcmp(key, "SPD1") == 0) cfg.spd_clear           = strtof(val, NULL);
-	else if (strcmp(key, "SPD2") == 0) cfg.spd_blocked         = strtof(val, NULL);
-	else if (strcmp(key, "SLW")  == 0) cfg.spd_slew           = strtof(val, NULL);
-	else if (strcmp(key, "KOP")  == 0) cfg.kick_pct           = strtof(val, NULL);
-	else if (strcmp(key, "KOM")  == 0) cfg.kick_ms            = MAX(atoi(val), 0);
-	else if (strcmp(key, "CKU")  == 0) cfg.corner_kick_us     = CLAMP(atoi(val), 0, 120);
-	else if (strcmp(key, "COE1") == 0) cfg.coe_clear           = strtof(val, NULL);
-	else if (strcmp(key, "COE2") == 0) cfg.coe_blocked         = strtof(val, NULL);
-	else if (strcmp(key, "WDD")  == 0) cfg.wrong_dir_deg       = strtof(val, NULL);
-	else if (strcmp(key, "RCW")  == 0) cfg.race_cw             = atoi(val) != 0;
-	else if (strcmp(key, "WDT")  == 0) cfg.wrong_detect_mode   = CLAMP(atoi(val), 0, 1);
-	else if (strcmp(key, "WMT")  == 0) cfg.wrong_maneuver_mode = CLAMP(atoi(val), 0, 1);
-	else if (strcmp(key, "WST")  == 0) cfg.wrong_sensor_thresh = strtof(val, NULL);
-	else if (strcmp(key, "STK")  == 0) cfg.stuck_thresh        = MAX(atoi(val), 0);
-	else if (strcmp(key, "STL")  == 0) cfg.stall_thresh        = MAX(atoi(val), 0);
-	else if (strcmp(key, "RBC")  == 0) cfg.reverse_brake_cmd   = CLAMP(atoi(val), -1000, 0);
-	else if (strcmp(key, "RDC")  == 0) cfg.reverse_drive_cmd   = CLAMP(atoi(val), -1000, 0);
-	else if (strcmp(key, "RBM")  == 0) cfg.reverse_brake_ms    = CLAMP(atoi(val), 0, 5000);
-	else if (strcmp(key, "RDM")  == 0) cfg.reverse_drive_ms    = CLAMP(atoi(val), 0, 5000);
-	else if (strcmp(key, "LBM")  == 0) cfg.long_reverse_brake_ms = CLAMP(atoi(val), 0, 5000);
-	else if (strcmp(key, "LDM")  == 0) cfg.long_reverse_drive_ms = CLAMP(atoi(val), 0, 5000);
-	else if (strcmp(key, "LFS")  == 0) cfg.long_forward_speed_cap = strtof(val, NULL);
-	else if (strcmp(key, "LFM")  == 0) cfg.long_forward_ms    = CLAMP(atoi(val), 0, 5000);
-	else if (strcmp(key, "BSM")  == 0) cfg.burst_stop_ms      = CLAMP(atoi(val), 0, 5000);
-	else if (strcmp(key, "BPS")  == 0) cfg.burst_pre_steer_ms = CLAMP(atoi(val), 0, 5000);
-	else if (strcmp(key, "BFS")  == 0) cfg.burst_forward_speed = strtof(val, NULL);
-	else if (strcmp(key, "BFM")  == 0) cfg.burst_forward_ms   = CLAMP(atoi(val), 0, 5000);
-	else if (strcmp(key, "IMR")  == 0) cfg.imu_rotate          = atoi(val) != 0;
-	else if (strcmp(key, "SVR")  == 0) cfg.servo_reverse       = atoi(val) != 0;
-	else if (strcmp(key, "CAL")  == 0) cfg.calibrated          = atoi(val) != 0;
-	else if (strcmp(key, "BEN")  == 0) cfg.bat_enabled         = atoi(val) != 0;
-	else if (strcmp(key, "BML")  == 0) cfg.bat_multiplier      = strtof(val, NULL);
-	else if (strcmp(key, "BLV")  == 0) cfg.bat_low             = strtof(val, NULL);
-	else if (strcmp(key, "TGF")  == 0) cfg.tach_glitch_filter_us = CLAMP(atoi(val), 1, 500);
-	else return false;
-
-	return true;
-}
-
 /* ─── GET response ────────────────────────────────────────────────────────── */
 
 static void cmd_get(void)
@@ -557,41 +429,29 @@ static void cmd_get(void)
 
 static void cmd_set(const char *args)
 {
-	char buf[CMD_BUF_SIZE];
-	strncpy(buf, args, sizeof(buf) - 1);
-	buf[sizeof(buf) - 1] = '\0';
-
-	settings_lock();
-	char *token = strtok(buf, ",");
-	while (token) {
-		if (!parse_set_pair(token)) {
-			settings_unlock();
-			wifi_cmd_printf("$NAK:%s\n", token);
-			return;
-		}
-		token = strtok(NULL, ",");
-	}
-	int glitch_us = cfg.tach_glitch_filter_us;
-	settings_unlock();
-	taho_set_glitch_filter_us((uint32_t)glitch_us);
-	wifi_cmd_send("$ACK\n");
+	wifi_cmd_send(settings_apply(args) ? "$ACK\n" : "$NAK:invalid_settings\n");
 }
 
 /* ─── DRV command ─────────────────────────────────────────────────────────── */
 
 static void cmd_drv(const char *args)
 {
-	char buf[32];
-	strncpy(buf, args, sizeof(buf) - 1);
-	buf[sizeof(buf) - 1] = '\0';
-	char *comma = strchr(buf, ',');
-	if (!comma) {
+	char *end;
+	errno = 0;
+	long steer = strtol(args, &end, 10);
+	if (errno || end == args || *end != ',' || steer < -1000 || steer > 1000) {
+		wifi_cmd_send("$NAK:bad_drv\n");
 		return;
 	}
-	*comma = '\0';
-	int steer = atoi(buf);
-	float speed = strtof(comma + 1, NULL);
-	control_set_manual(steer, speed);
+	const char *value = end + 1;
+	errno = 0;
+	float speed = strtof(value, &end);
+	if (errno || end == value || *end || !isfinite(speed) || speed < 0 || speed > 5) {
+		wifi_cmd_send("$NAK:bad_drv\n");
+		return;
+	}
+	if (!control_set_manual((int)steer, speed))
+		wifi_cmd_send("$NAK:busy\n");
 }
 
 /* ─── Debug console commands ──────────────────────────────────────────────── */
@@ -619,11 +479,38 @@ static void cmd_diag(void)
 
 static void cmd_sns(void)
 {
-	int *s = sensors_poll();
+	int s[SENSOR_COUNT];
+	sensors_get_distances(s);
 	wifi_cmd_printf("$SNS:%d,%d,%d,%d,%d,%d,online=%d,restarts=%u\n",
 			s[0], s[1], s[2], s[3], s[4], s[5],
 			sensors_online_count(),
 			(unsigned int)sensors_restart_count());
+}
+
+/* Read-only diagnostic: one coherent copy, no driver or transport under its lock. */
+static void cmd_snsprof(void)
+{
+	struct sensors_snapshot s;
+	sensors_get_snapshot(&s);
+	long long at = (long long)k_uptime_get();
+	wifi_cmd_printf("$SNSPROF:at=%lld,period=%d,n=%u,over=%u,last=%u,min=%u,"
+		"max=%u,sum=%llu,wait=%lld,online=%d,recovery=%d,active=%d\n",
+		at, CONFIG_APP_SENSOR_POLL_INTERVAL_MS, s.scans, s.overruns,
+		s.last_scan_us, s.scans ? s.min_scan_us : 0, s.max_scan_us,
+		(unsigned long long)s.total_scan_us, (long long)s.max_wait_ms,
+		s.online, s.recovery, s.recovering);
+	wifi_cmd_printf("$SNSHIST:at=%lld,bins=%u,%u,%u,%u,%u,%u,%u,%u\n", at,
+		s.scan_hist[0], s.scan_hist[1], s.scan_hist[2], s.scan_hist[3],
+		s.scan_hist[4], s.scan_hist[5], s.scan_hist[6], s.scan_hist[7]);
+	for (int i = 0; i < SENSOR_COUNT; i++) {
+		const struct sensor_sample_info *v = &s.sample[i];
+		wifi_cmd_printf("$SNSSTAT:at=%lld,i=%d,mm=%d,seq=%u,age=%lld,"
+			"available=%d,status=%u,attempt=%u,empty=%u,err=%u,invalid=%u,budget=%u\n",
+			at, i, s.distances[i], v->sequence,
+			v->available ? at - (long long)v->last_read_ms : -1LL,
+			v->available, (unsigned)v->range_status, v->attempts,
+			v->not_ready, v->errors, v->invalid_range, v->timing_budget_us);
+	}
 }
 
 static void cmd_imu(void)
@@ -702,7 +589,7 @@ static void cmd_help(void)
 		"$L: $BEEP or $BEEP:<freq>,<ms>\n"
 		"$L: $TEST:<name> (lidar,servo,taho,esc,speed,autotune,reactive,cal)\n"
 		"$L: --- Debug ---\n"
-		"$L: $DIAG $SNS $IMU $PID $SYS $ENC $DSP $HELP\n"
+		"$L: $DIAG $SNS $SNSPROF $IMU $PID $SYS $ENC $DSP $HELP\n"
 		"$L: $LOG:ON $LOG:OFF (toggle debug log forwarding)\n"
 	);
 }
@@ -710,6 +597,10 @@ static void cmd_help(void)
 /* Try to initiate async start sequence. Sends NAK on failure, ACK on success. */
 static void try_start_async(void)
 {
+	if (control_is_busy()) {
+		wifi_cmd_send("$NAK:busy\n");
+		return;
+	}
 	if (!control_request_start()) {
 		wifi_cmd_send(control_is_running() ? "$NAK:already_running\n"
 						   : "$NAK:already_starting\n");
@@ -738,14 +629,12 @@ static void dispatch_command(const char *line)
 		wifi_cmd_send("$ACK\n");
 	} else if (strcmp(line, "$LOAD") == 0) {
 		if (settings_load()) {
-			sync_tach_glitch_filter();
 			wifi_cmd_send("$ACK\n");
 		} else {
 			wifi_cmd_send("$NAK:no_saved_config\n");
 		}
 	} else if (strcmp(line, "$RST") == 0) {
 		settings_reset();
-		sync_tach_glitch_filter();
 		wifi_cmd_send("$ACK\n");
 	} else if (strcmp(line, "$START") == 0) {
 		try_start_async();
@@ -754,12 +643,8 @@ static void dispatch_command(const char *line)
 	} else if (strcmp(line, "$MONITOR") == 0) {
 		control_cmd_monitor();
 	} else if (strcmp(line, "$RECOVER") == 0) {
-		wifi_cmd_send("$T:SNS,phase=manual_recovery_start\n");
-		bool ok = sensors_recover_all();
-		wifi_cmd_printf("$T:SNS,phase=manual_recovery_done,ok=%d,online=%d,restarts=%u\n",
-			ok ? 1 : 0,
-			sensors_online_count(),
-			(unsigned int)sensors_restart_count());
+		if (!control_request_recovery())
+			wifi_cmd_send("$NAK:busy\n");
 	} else if (strcmp(line, "$I2C") == 0) {
 		uint8_t mask = sensors_i2c_scan_mask();
 		wifi_cmd_printf("$I2C:VL53=%d,MASK=%02X,ADDRS=30-35,DEF29=%d\n",
@@ -799,21 +684,22 @@ static void dispatch_command(const char *line)
 		cmd_drv(line + 5);
 	} else if (strncmp(line, "$SRV:", 5) == 0) {
 		int angle = CLAMP(atoi(line + 5), 0, 180);
-		car_write_servo_raw(angle);
+		if (!control_bench_servo(angle))
+			wifi_cmd_send("$NAK:busy\n");
 	} else if (strncmp(line, "$ESC:", 5) == 0) {
 		int val = CLAMP(atoi(line + 5), 1000, 2000);
-		car_write_esc_us(val);
+		if (!control_bench_esc(val))
+			wifi_cmd_send("$NAK:busy\n");
 	} else if (strcmp(line, "$DRVEN") == 0) {
-		control_set_drv_enabled(true);
-		wifi_cmd_send("$ACK\n");
+		wifi_cmd_send(control_set_drv_enabled(true) ? "$ACK\n" : "$NAK:busy\n");
 	} else if (strcmp(line, "$DRVOFF") == 0) {
 		control_set_drv_enabled(false);
-		car_write_steer(0);
-		car_write_speed(0);
 		wifi_cmd_send("$ACK\n");
 	/* ── Debug console ─────────────────────────────────────── */
 	} else if (strcmp(line, "$DIAG") == 0) {
 		cmd_diag();
+	} else if (strcmp(line, "$SNSPROF") == 0) {
+		cmd_snsprof();
 	} else if (strcmp(line, "$SNS") == 0) {
 		cmd_sns();
 	} else if (strcmp(line, "$IMU") == 0) {
@@ -883,7 +769,7 @@ static void wifi_cmd_thread(void *p1, void *p2, void *p3)
 							dispatch_command(cmd_buf);
 						} else if (cmd_buf[0] == '#' && cmd_len >= 2 &&
 							   cmd_buf[1] == ' ') {
-							parse_wifi_status_line(cmd_buf);
+							wifi_status_update(cmd_buf);
 						}
 						cmd_len = 0;
 					}
@@ -904,25 +790,15 @@ static void wifi_cmd_thread(void *p1, void *p2, void *p3)
 			case MCMD_SAVE:  settings_save(); wifi_cmd_send("$ACK\n"); break;
 			case MCMD_LOAD:
 				settings_load();
-				sync_tach_glitch_filter();
 				wifi_cmd_send("$ACK\n");
 				break;
 			case MCMD_RESET:
 				settings_reset();
-				sync_tach_glitch_filter();
 				wifi_cmd_send("$ACK\n");
 				break;
 			case MCMD_SNS_RECOVER:
-				control_cmd_stop();
-				wifi_cmd_send("$T:SNS,phase=manual_recovery_start\n");
-				{
-					bool ok = sensors_recover_all();
-					wifi_cmd_printf("$T:SNS,phase=manual_recovery_done,ok=%d,online=%d,restarts=%u\n",
-							ok ? 1 : 0,
-							sensors_online_count(),
-							(unsigned int)sensors_restart_count());
-					buzzer_play(ok ? BUZZER_CAL_DONE : BUZZER_ERROR);
-				}
+				if (!control_request_recovery())
+					wifi_cmd_send("$NAK:busy\n");
 				break;
 			default:
 				if (mcmd >= MCMD_TEST_BASE && mcmd < MCMD_TEST_BASE + 8) {
@@ -982,10 +858,3 @@ void wifi_cmd_init(void)
 	LOG_INF("WiFi CMD init (UART1 GP4/GP5%s)",
 		IS_ENABLED(CONFIG_APP_DEBUG_UART_CMD) ? " + UART0 debug" : "");
 }
-
-bool        wifi_status_is_ready(void)    { return ws_ready; }
-bool        wifi_status_is_ap(void)       { return ws_is_ap; }
-int         wifi_status_get_rssi(void)    { return ws_rssi; }
-const char *wifi_status_get_ssid(void)    { return ws_ssid; }
-const char *wifi_status_get_ip(void)      { return ws_ip; }
-const char *wifi_status_get_ap_pass(void) { return ws_ap_pass; }

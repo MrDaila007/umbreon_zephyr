@@ -2,7 +2,9 @@
 
 ## Плата
 
-Umbreon roborace board on Raspberry Pi Pico 2 (RP2350A).
+Umbreon roborace board on Raspberry Pi Pico 2 or Pico 2W (RP2350A).
+
+Пины машины совпадают. На Pico 2W линии GP23, GP24, GP25 и GP29 заняты радиомодулем CYW43439 и прошивкой не используются. Wi‑Fi машины остаётся ESP8266 на UART1. Светодиод Pico 2W сидит на этом радио и в сборке `make build-pico2w` не мигает.
 
 | GPIO | Назначение | Примечание |
 |------|------------|------------|

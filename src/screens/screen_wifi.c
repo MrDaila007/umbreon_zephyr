@@ -60,9 +60,9 @@ static void wifi_qr_escape(const char *in, char *out, size_t out_sz)
 	out[j] = '\0';
 }
 
-static bool build_wifi_payload(char *buf, size_t sz)
+static bool build_wifi_payload(const struct wifi_status *ws, char *buf, size_t sz)
 {
-	const char *ssid = wifi_status_get_ssid();
+	const char *ssid = ws->ssid;
 
 	if (!ssid[0]) {
 		return false;
@@ -73,8 +73,8 @@ static bool build_wifi_payload(char *buf, size_t sz)
 
 	wifi_qr_escape(ssid, essid, sizeof(essid));
 
-	if (wifi_status_is_ap()) {
-		const char *ap_pass = wifi_status_get_ap_pass();
+	if (ws->is_ap) {
+		const char *ap_pass = ws->ap_pass;
 
 		if (!ap_pass[0]) {
 			return false;
@@ -89,9 +89,9 @@ static bool build_wifi_payload(char *buf, size_t sz)
 	return true;
 }
 
-static bool build_web_url(char *buf, size_t sz)
+static bool build_web_url(const struct wifi_status *ws, char *buf, size_t sz)
 {
-	const char *ip = wifi_status_get_ip();
+	const char *ip = ws->ip;
 
 	if (!ip[0]) {
 		return false;
@@ -135,19 +135,18 @@ static bool draw_qr_payload(const char *payload)
 	return true;
 }
 
-static void draw_status_page(void)
+static void draw_status_page(const struct wifi_status *ws)
 {
 	char line[22];
 	int y = 20;
 
 	u8g2_SetFont(&u8g2, u8g2_font_5x7_tr);
 
-	snprintf(line, sizeof(line), "Mode: %s",
-		 wifi_status_is_ap() ? "AP" : "STA");
+	snprintf(line, sizeof(line), "Mode: %s", ws->is_ap ? "AP" : "STA");
 	u8g2_DrawStr(&u8g2, 3, y, line);
 	y += 9;
 
-	const char *ssid = wifi_status_get_ssid();
+	const char *ssid = ws->ssid;
 
 	if (ssid[0]) {
 		char s[15];
@@ -165,14 +164,14 @@ static void draw_status_page(void)
 	u8g2_DrawStr(&u8g2, 3, y, line);
 	y += 9;
 
-	const char *ip = wifi_status_get_ip();
+	const char *ip = ws->ip;
 
-	snprintf(line, sizeof(line), "IP: %s", ip[0] ? ip : "...");
+	snprintf(line, sizeof(line), "IP: %.17s", ip[0] ? ip : "...");
 	u8g2_DrawStr(&u8g2, 3, y, line);
 	y += 9;
 
-	if (wifi_status_is_ap()) {
-		const char *pass = wifi_status_get_ap_pass();
+	if (ws->is_ap) {
+		const char *pass = ws->ap_pass;
 
 		if (pass[0]) {
 			char p[15];
@@ -188,13 +187,12 @@ static void draw_status_page(void)
 			snprintf(line, sizeof(line), "Pass: ...");
 		}
 	} else {
-		snprintf(line, sizeof(line), "RSSI: %d dBm", wifi_status_get_rssi());
+		snprintf(line, sizeof(line), "RSSI: %d dBm", ws->rssi);
 	}
 	u8g2_DrawStr(&u8g2, 3, y, line);
 	y += 9;
 
-	snprintf(line, sizeof(line), "St: %s",
-		 wifi_status_is_ready() ? "ready" : "connecting");
+	snprintf(line, sizeof(line), "St: %s", ws->ready ? "ready" : "connecting");
 	u8g2_DrawStr(&u8g2, 3, y, line);
 }
 
@@ -210,13 +208,13 @@ static void draw_qr_label(const char *line1, const char *line2)
 	}
 }
 
-static void draw_wifi_qr_page(void)
+static void draw_wifi_qr_page(const struct wifi_status *ws)
 {
 	char payload[160];
 
 	draw_qr_label("Scan to", "join WiFi");
 
-	if (!build_wifi_payload(payload, sizeof(payload))) {
+	if (!build_wifi_payload(ws, payload, sizeof(payload))) {
 		u8g2_SetFont(&u8g2, u8g2_font_5x7_tr);
 		u8g2_DrawStr(&u8g2, 1, 44, "No AP");
 		return;
@@ -228,13 +226,13 @@ static void draw_wifi_qr_page(void)
 	}
 }
 
-static void draw_web_qr_page(void)
+static void draw_web_qr_page(const struct wifi_status *ws)
 {
 	char url[32];
 
 	draw_qr_label("Scan for", "web UI");
 
-	if (!build_web_url(url, sizeof(url))) {
+	if (!build_web_url(ws, url, sizeof(url))) {
 		u8g2_SetFont(&u8g2, u8g2_font_5x7_tr);
 		u8g2_DrawStr(&u8g2, 1, 44, "No IP");
 		return;
@@ -247,7 +245,7 @@ static void draw_web_qr_page(void)
 	}
 
 	/* Show IP under label if short enough */
-	const char *ip = wifi_status_get_ip();
+	const char *ip = ws->ip;
 	if (ip[0]) {
 		u8g2_SetFont(&u8g2, u8g2_font_5x7_tr);
 		u8g2_DrawStr(&u8g2, 1, 56, ip);
@@ -256,6 +254,8 @@ static void draw_web_qr_page(void)
 
 void screen_wifi_draw(const struct ui_state *st)
 {
+	struct wifi_status ws;
+	wifi_status_get_copy(&ws);
 	int page = st->wifi_scroll;
 
 	if (page < 0) {
@@ -268,11 +268,11 @@ void screen_wifi_draw(const struct ui_state *st)
 	/* Status page has a title bar; QR pages use full 128×64 for QR+label */
 	if (page == 0) {
 		draw_title(page);
-		draw_status_page();
+		draw_status_page(&ws);
 	} else if (page == 1) {
-		draw_wifi_qr_page();
+		draw_wifi_qr_page(&ws);
 	} else {
-		draw_web_qr_page();
+		draw_web_qr_page(&ws);
 	}
 
 	u8g2_SendBuffer(&u8g2);

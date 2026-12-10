@@ -1,15 +1,22 @@
 SHELL := /bin/bash
 
 BOARD        ?= rpi_pico2/rp2350a/m33
-ZEPHYR_DIR   ?= $(HOME)/zephyrproject-v4.4
+BOARD_PICO2W ?= rpi_pico2/rp2350a/m33/w
+ZEPHYR_DIR   ?= /media/user/D/Misc/zephyrproject-v4.4
+export ZEPHYR_SDK_INSTALL_DIR ?= /media/user/D/Misc/zephyr-sdk-1.0.0
 BUILD_DIR    ?= $(CURDIR)/build
 BENCH_BUILD_DIR ?= $(CURDIR)/build-bench
+BUILD_DIR_PICO2W ?= $(CURDIR)/build-pico2w
+BENCH_BUILD_DIR_PICO2W ?= $(CURDIR)/build-bench-pico2w
 SRC_DIR      ?= $(CURDIR)
 MOUNT_POINT  ?= /media/$(USER)/RP2350
 SERIAL_PORT  ?= /dev/ttyACM0
 PROBE_UART   ?= /dev/ttyACM0
 UART0_PORT   ?= /dev/ttyUSB0
 BAUD         ?= 115200
+# Optional override; empty retains the Kconfig default (10 ms).
+SENSOR_POLL_MS ?=
+SENSOR_POLL_ARG = $(if $(SENSOR_POLL_MS),-DCONFIG_APP_SENSOR_POLL_INTERVAL_MS=$(SENSOR_POLL_MS),)
 OPENOCD      ?= openocd
 OPENOCD_IFACE ?= interface/cmsis-dap.cfg
 OPENOCD_TARGET ?= target/rp2350.cfg
@@ -33,7 +40,9 @@ SIM_PATH     ?= /home/$(USER)/Documents/roborace/simulation/sim.py
 VERSION_FILE ?= src/version.h
 PART         ?= patch
 
-.PHONY: setup install-hooks build build-race build-bench build-usb build-hil flash flash-probe flash-stlink monitor monitor-uart0 monitor-probe clean test test-host test-ztest \
+.PHONY: setup install-hooks build build-race build-bench build-usb build-hil \
+	build-pico2w build-bench-pico2w build-usb-pico2w build-hil-pico2w flash-pico2w \
+	flash flash-probe flash-stlink monitor monitor-uart0 monitor-probe clean test test-host test-ztest \
 	hil-deps hil-real hil-sim hil-dual hil-smoke hil-endurance hil-motor wifi-run-log check-ui check-ui-dashboard check-ui-screens \
 	version-show version-bump version-patch version-minor version-major
 
@@ -72,25 +81,42 @@ build: build-race
 build-race:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \
 	cd $(ZEPHYR_DIR) && \
-	west build -b $(BOARD) -d $(BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=ON
+	west build -b $(BOARD) -d $(BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=ON $(SENSOR_POLL_ARG)
 
 build-bench:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \
 	cd $(ZEPHYR_DIR) && \
-	west build -b $(BOARD) -d $(BENCH_BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=OFF
+	west build -b $(BOARD) -d $(BENCH_BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=OFF $(SENSOR_POLL_ARG)
 
 build-usb:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \
 	cd $(ZEPHYR_DIR) && \
-	west build -b $(BOARD) -d $(BENCH_BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=OFF -DUSB_CONSOLE=ON
+	west build -b $(BOARD) -d $(BENCH_BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=OFF $(SENSOR_POLL_ARG) -DUSB_CONSOLE=ON
 
 build-hil:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \
 	cd $(ZEPHYR_DIR) && \
-	west build -b $(BOARD) -d $(BUILD_DIR) --pristine always $(SRC_DIR) -- -DHIL_NO_SENSORS=ON
+	west build -b $(BOARD) -d $(BUILD_DIR) --pristine always $(SRC_DIR) -- -DHIL_NO_SENSORS=ON $(SENSOR_POLL_ARG)
+
+# Same firmware on Raspberry Pi Pico 2W. Separate directories so a Pico 2
+# image in ./build is not replaced. Onboard CYW43439 stays off.
+build-pico2w:
+	$(MAKE) build-race BOARD=$(BOARD_PICO2W) BUILD_DIR=$(BUILD_DIR_PICO2W)
+
+build-bench-pico2w:
+	$(MAKE) build-bench BOARD=$(BOARD_PICO2W) BENCH_BUILD_DIR=$(BENCH_BUILD_DIR_PICO2W)
+
+build-usb-pico2w:
+	$(MAKE) build-usb BOARD=$(BOARD_PICO2W) BENCH_BUILD_DIR=$(BENCH_BUILD_DIR_PICO2W)
+
+build-hil-pico2w:
+	$(MAKE) build-hil BOARD=$(BOARD_PICO2W) BUILD_DIR=$(BUILD_DIR_PICO2W)
 
 flash:
 	cp $(BUILD_DIR)/zephyr/zephyr.uf2 $(MOUNT_POINT)/
+
+flash-pico2w:
+	$(MAKE) flash BUILD_DIR=$(BUILD_DIR_PICO2W)
 
 flash-probe:
 	$(OPENOCD) -f $(OPENOCD_IFACE) -f $(OPENOCD_TARGET) \
@@ -120,7 +146,7 @@ test-ztest:
 	$(MAKE) -C tests test-ztest
 
 clean:
-	rm -rf $(BUILD_DIR)
+	rm -rf $(BUILD_DIR) $(BENCH_BUILD_DIR) $(BUILD_DIR_PICO2W) $(BENCH_BUILD_DIR_PICO2W)
 
 hil-deps:
 	$(PYTHON_BIN) -m pip install -r requirements-hil.txt

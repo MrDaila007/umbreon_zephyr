@@ -2,8 +2,10 @@
 
 ## MCU
 
-Raspberry Pi Pico 2 (RP2350A, dual Cortex-M33 @ 150 MHz).
-Only core 0 is used — Zephyr runs on the M33 target `rpi_pico2/rp2350a/m33`.
+Raspberry Pi Pico 2 or Pico 2W (RP2350A, dual Cortex-M33 @ 150 MHz).
+Only core 0 is used. Zephyr targets are `rpi_pico2/rp2350a/m33` and `rpi_pico2/rp2350a/m33/w`.
+
+Car pins are the same on both boards. On Pico 2W, GP23, GP24, GP25 and GP29 belong to the CYW43439 and stay unused. The car Wi-Fi bridge remains the ESP8266 on UART1. The Pico 2W user LED is on that radio chip, so the `build-pico2w` image has no heartbeat LED.
 
 ## Pin Map
 

@@ -42,26 +42,48 @@ Setting keys and defaults — see [Configuration Parameters](#configuration-para
 
 Example: `$SET:KP=80,KI=30,SPD1=3.0`
 
+`$SET` is atomic: unknown keys, malformed/overflowing numbers, NaN/Inf,
+out-of-range values, or invalid final combinations return `$NAK:invalid_settings`
+and leave every setting (including the active tachometer filter) unchanged.
+Repeated keys use the last valid value. Cross-field constraints are checked after
+all tokens: `1500 <= MSP <= XSP <= 2000`, `1000 <= BSP <= 1500`, and
+`0 <= MNP <= NTP <= XNP <= 180`. Booleans/mode selectors accept only 0 or 1.
+For example, `$SET:MSP=1800,XSP=1900` succeeds regardless of key order.
+Menu edits use the same validation; an invalid edit remains on the edit screen.
+Loading legacy NVS normalizes these invariants in RAM without writing flash.
+
 ### Manual Drive
 
 | Command | Response | Description |
 |---------|----------|-------------|
 | `$DRVEN` | `$ACK` | Enable manual drive mode |
-| `$DRV:steer,speed` | — | Drive command: steer (-1000..+1000), speed (m/s) |
+| `$DRV:steer,speed` | — | Drive command: steer (-1000..+1000), finite speed (0..5 m/s) |
 | `$DRVOFF` | `$ACK` | Disable manual drive, stop motors |
 | `$SRV:angle` | `$ACK` | Direct servo angle (0–180 degrees) |
 | `$ESC:us` | `$ACK` | Direct ESC pulse width (1000–2000 µs) |
 
 Manual drive commands (`$DRV`) have a **500 ms safety timeout**. If no new
-command arrives within that window, the motors stop automatically.
+valid command arrives within that window, motor and steering are neutralized,
+PID state is reset, and manual/autonomous/countdown/monitor/maneuver activity is
+cancelled. A new `$DRVEN` is required before another `$DRV`, or use `$START`
+for autonomous mode. `$DRV` alone cannot rearm. The deadline is enforced by a
+separate priority-1 thread (2 KiB stack), independent of `LMS`, including 1000 ms.
+Fresh commands recompute the deadline; malformed commands do not extend it.
+`$DRVEN`, `$DRVOFF`, `$START`, `$MONITOR`, and `$STOP` neutralize on transition.
 
-`$SRV` and `$ESC` bypass PID and directly control hardware — use with care.
+`$SRV` and `$ESC` bypass PID and remain available during ordinary idle.
+They return `$NAK:busy` during driving, countdown, recovery, or low-voltage cutoff.
+Malformed `$DRV` returns `$NAK:bad_drv`; a disabled/inhibited drive returns `$NAK:busy`.
+A low-voltage cutoff also exits monitor mode and prevents rearming until the
+configured low-voltage condition clears.
 
 ### Diagnostics
 
 | Command | Response | Description |
 |---------|----------|-------------|
 | `$DIAG` | Multi-line | System diagnostics (sensors, IMU, battery, tachometer) |
+| `$RECOVER` | `$T:SNS,phase=manual_recovery_start` then `manual_recovery_done,ok=...` | Stop and queue ToF recovery; duplicate requests return `$NAK:busy` |
+| `$SNSPROF` | `$SNSPROF`, `$SNSHIST`, six `$SNSSTAT` lines | Acquisition timing, freshness and quality counters |
 | `$SNS` | `$SNS:d0,d1,d2,d3,d4,d5` | Raw sensor distances (mm) |
 | `$IMU` | `$IMU:yaw=...,hdg=...` | Yaw rate (°/s) and heading (°) |
 | `$PID` | `$PID:kp=...,ki=...,kd=...,spd=...` | PID state and current speed |
@@ -71,6 +93,49 @@ command arrives within that window, the motors stop automatically.
 | `$SYS` | Multi-line | System info (uptime, firmware version, settings) |
 | `$LOG:ON` | `$ACK` | Enable debug log forwarding |
 | `$LOG:OFF` | `$ACK` | Disable debug log forwarding |
+
+Text and menu recovery requests run in the control thread after neutralization.
+Motion starts are rejected as busy until recovery completes. Recovery leaves the
+car stopped and requires explicit rearming, including automatic recovery.
+ToF acquisition/scanning is serialized with recovery; all snapshots remain readable.
+
+#### ToF acquisition profiler
+
+`$SNSPROF` returns eight lines from one copied snapshot: one `$SNSPROF` summary,
+one `$SNSHIST`, and six `$SNSSTAT` lines in the existing sensor order. There is
+no additional ACK. It works while stopped and performs no I2C operations.
+Existing `$SNS`/CSV formats are unchanged; `$SNS` now reads the cached distances.
+
+- Common `at`: response uptime in ms; use it to group interleaved lines.
+- Summary: `period` is the configured acquisition period in ms; `n` is scan count;
+  `over` counts scans taking at least one configured period; `last/min/max/sum`
+  are scan times in us (sum is cumulative); `wait` is maximum operation-lock wait
+  in ms; `online`, `recovery` (latched request), and `active` (recovery executing)
+  describe sensor state. Scan times exclude lock wait and snapshot publication,
+  but include preemption, readiness checks, reads and optional health scans.
+- Histogram `bins`: cumulative counts for scan times <=500, <=1000, <=2000,
+  <=5000, <=10000, <=20000, <=50000, and >50000 us; disjoint buckets.
+- Per sensor: `i`, `mm`, `seq` (complete acquisitions), `age` (ms since the last
+  complete host read, -1 if unavailable), `available` (sample since last reset),
+  `status` (ST optical range status; 0 means valid), `attempt`, `empty` (EAGAIN),
+  `err` (fetch/channel failures, including interrupt-clear failure), `invalid`
+  (completed reads with nonzero range status), and `budget` (read-back timing
+  budget in us; 0 when not configured). Optical status is diagnostic: existing
+  distance clamping/sentinel policy is retained. Timestamp is not exposure time.
+- Counters are cumulative since boot, not reset on recovery, and wrap modulo
+  2^32; `sum` is 64-bit. Recovery verification reads count towards per-sensor
+  counters but not regular scan timings. Do comparisons without intervening recovery.
+- Poll this diagnostic at most once per second for measurements. Compute fresh
+  Hz as `1000 * delta(seq) / delta(at)` and optical-valid Hz from
+  `delta(seq) - delta(invalid)`. Report ages/errors as well as rate. This adds
+  roughly 1 KB per response to the normal telemetry load; lost/missing lines
+  must be excluded rather than interpreted as zero counts.
+
+Build the default with `make build-bench`; compare using
+`make build-bench SENSOR_POLL_MS=5 BENCH_BUILD_DIR="$PWD/build-bench-5ms"`.
+This changes acquisition only; `$SET:LMS=...` still changes the control period.
+The 5 ms configuration needs target timing/quality measurements before selecting
+it for driving. I2C stays at 400 kHz maximum and optical budget at 20 ms.
 
 When logging is enabled, debug messages from any module are forwarded over
 WiFi with the `$L:` prefix: `$L:message text here`.
@@ -186,9 +251,9 @@ Sensor distance units match `$SNS` output and current firmware constants
 | KP | PID proportional gain | 66.4 | float |
 | KI | PID integral gain | 243.5 | float |
 | KD | PID derivative gain | 4.16 | float |
-| MSP | Minimum forward ESC pulse; PID feedforward floor / motor dead-zone compensation | 1540 | µs, 1000-2000 |
-| XSP | Maximum forward ESC pulse; final PID output clamp | 1600 | µs, 1000-2000 |
-| BSP | Reverse ESC pulse used by direct `car_write_speed(-x)` mapping endpoint | 1460 | µs, 1000-2000 |
+| MSP | Minimum forward ESC pulse; PID feedforward floor / motor dead-zone compensation | 1540 | µs, 1500-2000 |
+| XSP | Maximum forward ESC pulse; final PID output clamp | 1600 | µs, 1500-2000 |
+| BSP | Reverse ESC pulse used by direct `car_write_speed(-x)` mapping endpoint | 1460 | µs, 1000-1500 |
 | MNP | Servo angle at full left command | 60 | degrees, 0-180 |
 | XNP | Servo angle at full right command | 120 | degrees, 0-180 |
 | NTP | Servo neutral angle | 90 | degrees, 0-180 |

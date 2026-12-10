@@ -6,11 +6,18 @@ The robot uses a reactive wall-following algorithm with PID speed control,
 stuck detection, and wrong-direction recovery. The control loop runs at 25 Hz
 (40 ms period) in a dedicated Zephyr thread (priority 2, 4 KB stack).
 
+ToF acquisition runs independently every 10 ms (priority 3, 2 KB stack),
+including during countdown, manual driving and maneuvers. Sensors retain their
+20 ms continuous-ranging budget. Each consumer copies the latest distances;
+a faster polling attempt is not necessarily a new measurement. The control
+period and its iteration-based calculations are unchanged. See
+[sensor acquisition contract](../specs/coder-sensor-acquisition.md).
+
 ## Control Loop
 
 ```
 ┌─ Sense ──────────────────────────┐
-│  sensors_poll()  — 6× VL53L0X    │
+│  ToF snapshot    — 6× VL53L0X    │
 │  imu_update()    — gyro Z        │
 │  taho_get_speed()— encoder       │
 └──────────────────────────────────┘
@@ -92,7 +99,7 @@ output += kick_boost(...)
 esc = neutral + output  → clamp to [neutral, XSP]
 ```
 
-Default gains are set from on-track **`$TEST:pidtune`** logs (see `settings.c`);
+Default gains are set from on-track **`$TEST:pidtune`** logs (see `settings_validation.c`);
 re-tune after mechanical or ESC changes.
 
 The tachometer provides speed feedback via optical encoder pulses.
@@ -120,28 +127,48 @@ turns more than `WDD` degrees (default 120°) in the direction opposite to
 `RCW` (race clockwise flag), it performs an emergency recovery:
 
 ```
-1. Stop motors
-2. Reset heading
-3. Reverse with corrective steering (1500 ms)
-4. Resume forward
+1. Neutralize; wait for speed < 0.1 m/s or a fresh 2000 ms stop deadline
+2. Brake using RBC for LBM, then neutral for 80 ms
+3. Reverse using RDC for LDM
+4. Forward at min(SPD2, LFS) for LFM, then resume normal control
 ```
 
 ## Manual Drive Mode
 
 When enabled via `$DRVEN`, the control loop accepts direct steering and speed
 commands via `$DRV:steer,speed`. Manual commands have a 500 ms timeout —
-if no command arrives within that window, the robot stops (safety).
+if no valid command arrives within that window, a dedicated thread neutralizes
+motor and steering and invalidates pending control work. A new `$DRVEN` or
+`$START` is required. See [protocol semantics](wifi-protocol.md#manual-drive).
+
+Long maneuver entry initializes a fresh 2000 ms stop deadline. It proceeds when
+speed drops below 0.1 m/s or this deadline expires, then follows the configured
+brake, 80 ms neutral, reverse, and capped forward phases. STOP/timeout/recovery
+invalidate the maneuver immediately; the control thread discards its stale
+phase data before doing further work.
+
+Instantaneous tachometer speed uses `max(last interval, time since last pulse)`.
+Above 10 m/s it falls back to the existing filtered estimate. The 500 ms stale
+pulse cutoff and unsigned cycle subtraction remain. IMU fetch/channel failures
+invalidate the integration interval; the next valid sample updates the filter
+without integrating across the gap.
 
 ## Thread Architecture
 
 | Thread | Priority | Stack | Period | Role |
 |--------|----------|-------|--------|------|
+| manual_timeout | 1 | 2048 B | semaphore / 500 ms deadline | Independent manual safety timeout |
 | control | 2 | 4096 B | 40 ms | Main control loop |
+| tof_acquisition | 3 | 2048 B | 10 ms | Read ready ToF samples and publish snapshots |
 | wifi_cmd | 5 | 2048 B | event-driven | Command parsing |
 | battery | 10 | 1024 B | 500 ms | Voltage monitoring |
 | Tachometer ISR | — | — | edge-triggered | Pulse counting |
 
 Inter-thread communication:
-- **Command queue** (`k_msgq`): wifi_cmd → control (start/stop/drive commands)
+- **Mode mutex and generation**: command threads publish modes/manual snapshots; control commits actuator writes only for the current generation. The timeout thread neutralizes under the same mutex. Sensing, sleeps, and telemetry stay outside it.
+- **Recovery request**: command/menu threads neutralize and mark one pending request; control owns recovery execution.
+- **Sensor locks**: complete driver operations use operation → snapshot lock order; all distance consumers use only the snapshot lock. Control also checks the scan timestamp so a blocked acquisition thread cannot silently leave it using stale snapshots.
 - **Atomic variables**: tachometer ISR → PID (pulse count, interval)
-- **Shared config struct**: read by control, written by wifi_cmd under settings API
+- **Settings ownership**: settings publishes validated transactions; all runtime readers take copies.
+- **WiFi status**: UART decodes locally, publishes under a mutex; each display render takes one copy.
+- **IMU mutex**: serializes sampling, calibration, heading reset, and accessor reads; the timeout thread does not acquire it.

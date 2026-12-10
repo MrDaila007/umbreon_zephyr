@@ -20,10 +20,16 @@ void wifi_log(const char *fmt, ...);
 /* Check if WiFi logging is enabled */
 bool wifi_log_enabled(void);
 
-/* WiFi connection state — updated from ESP #WIFISTATUS replies */
-bool        wifi_status_is_ready(void);
-bool        wifi_status_is_ap(void);
-int         wifi_status_get_rssi(void);
-const char *wifi_status_get_ssid(void);
-const char *wifi_status_get_ip(void);
-const char *wifi_status_get_ap_pass(void);
+/* One caller-owned snapshot per render; strings never alias mutable storage. */
+struct wifi_status {
+	bool ready;
+	bool is_ap;
+	int rssi;
+	char ssid[64];
+	char ip[20];
+	char ap_pass[64];
+};
+void wifi_status_get_copy(struct wifi_status *out);
+
+/* Single UART receive thread publishes decoded ESP status lines. */
+void wifi_status_update(const char *line);

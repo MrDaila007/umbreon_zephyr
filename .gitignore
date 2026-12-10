@@ -21,3 +21,9 @@ modules/u8g2/
 .claude/
 .vscode/
 docs/superpowers/
+
+# Production translation-unit host tests
+tests/test_settings
+tests/test_sensors
+tests/test_sensing
+tests/test_wifi_status

@@ -75,10 +75,15 @@ void wdt_feed_kick(void)
 }
 
 /* ─── LED blink for startup indication ──────────────────────────────────────── */
+/* Pico 2 has led0 on GP25. Pico 2W's LED is on the CYW43439, which this
+ * build leaves off, so there is no led0 alias and startup blink is skipped. */
+#if DT_HAS_ALIAS(led0)
 static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
+#endif
 
 static void blink_led(int count, int ms)
 {
+#if DT_HAS_ALIAS(led0)
 	if (!gpio_is_ready_dt(&led)) {
 		return;
 	}
@@ -89,6 +94,10 @@ static void blink_led(int count, int ms)
 		gpio_pin_set_dt(&led, 0);
 		k_msleep(ms);
 	}
+#else
+	ARG_UNUSED(count);
+	ARG_UNUSED(ms);
+#endif
 }
 
 /* ─── USB console init (when USB_CONSOLE=ON) ───────────────────────────────── */
@@ -167,6 +176,8 @@ int main(void)
 			FW_COMMIT_SUBJECT);
 
 	/* ESC calibration on first boot */
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
 	wdt_feed_kick();
 	if (!cfg.calibrated) {
 		car_run_calibration(); /* feeds wdt internally */

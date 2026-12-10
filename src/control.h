@@ -21,5 +21,10 @@ void control_cmd_stop(void);
 void control_cmd_monitor(void);
 
 /* Manual drive ($DRV command) */
-void control_set_manual(int steer, float speed);
-void control_set_drv_enabled(bool enabled);
+bool control_set_manual(int steer, float speed);
+bool control_set_drv_enabled(bool enabled);
+
+bool control_request_recovery(void);
+bool control_is_busy(void);
+bool control_bench_esc(int value);
+bool control_bench_servo(int value);

@@ -41,7 +41,8 @@ static void test_lidar(void)
 	int64_t start = k_uptime_get();
 	while ((k_uptime_get() - start) < 5000) {
 		wdt_feed_kick();
-		int *s = sensors_poll();
+		int s[SENSOR_COUNT];
+		sensors_get_distances(s);
 		wifi_cmd_printf("$T:LIDAR"
 				",HL=%d,L=%d,FL=%d,FR=%d,R=%d,HR=%d\n",
 				s[IDX_HARD_LEFT], s[IDX_LEFT], s[IDX_FRONT_LEFT],
@@ -106,6 +107,8 @@ static void test_taho(void)
 
 static void test_esc(void)
 {
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
 	wifi_cmd_send("$T:ESC,phase=arm\n");
 	car_write_speed(0);
 	k_msleep(2000);
@@ -180,6 +183,8 @@ static void test_speed(void)
 
 static void test_autotune(void)
 {
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
 	const float TARGET = 1.5f;
 	const int RELAY_D = 20;
 	const float HYST = 0.10f;
@@ -353,7 +358,10 @@ static void test_autotune(void)
 /* Reactive steering for pidtune — keeps car away from walls */
 static void ptune_steer(void)
 {
-	int *s = sensors_poll();
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
+	int s[SENSOR_COUNT];
+	sensors_get_distances(s);
 
 	int diff;
 	if (s[IDX_LEFT] > cfg.side_open_dist &&
@@ -377,6 +385,8 @@ static void ptune_steer(void)
 
 static void test_pidtune(void)
 {
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
 	const int N_STEPS = 5;
 
 	wifi_cmd_send("$T:PTUNE,phase=arm\n");
@@ -603,13 +613,16 @@ static void test_pidtune(void)
 
 static void test_reactive(void)
 {
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
 	const int CLOSE_DIST = cfg.front_obstacle_dist;
 	const int FAR_DIST = 3000;
 
 	int64_t start = k_uptime_get();
 	while ((k_uptime_get() - start) < 30000) {
 		wdt_feed_kick();
-		int *s = sensors_poll();
+		int s[SENSOR_COUNT];
+		sensors_get_distances(s);
 
 		int L  = s[IDX_LEFT],  FL = s[IDX_FRONT_LEFT];
 		int FR = s[IDX_FRONT_RIGHT], R = s[IDX_RIGHT];
@@ -635,7 +648,7 @@ static void test_reactive(void)
 
 static void test_cal(void)
 {
-	cfg.calibrated = false;
+	settings_apply("CAL=0");
 	car_run_calibration();
 }
 

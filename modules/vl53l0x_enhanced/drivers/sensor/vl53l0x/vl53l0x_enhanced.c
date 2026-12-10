@@ -341,6 +341,7 @@ static int vl53l0x_enh_sample_fetch(const struct device *dev,
 		if (ret) {
 			LOG_WRN("[%s] ClearInterrupt failed: %d",
 				dev->name, ret);
+			return -EIO;
 		}
 	}
 

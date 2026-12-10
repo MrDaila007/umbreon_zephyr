@@ -81,8 +81,10 @@ target_sources(app PRIVATE
     src/sensors.c
     src/imu.c
     src/wifi_cmd.c
+    src/wifi_status.c
     src/control.c
     src/settings.c
+    src/settings_validation.c
     src/battery.c
     src/buzzer.c
     src/tests.c

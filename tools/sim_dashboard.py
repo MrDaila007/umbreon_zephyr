@@ -742,10 +742,11 @@ def write_source_harness(tmpdir, repo_root, screens_dir, funcs):
         }
         void u8g2_SendBuffer(u8g2_t *u) { (void)u; printf("SEND\n"); }
 
+        void settings_get_copy(struct car_settings *out) { *out = cfg; }
         float battery_get_voltage(void) { return 7.8f; }
         float battery_get_raw_voltage(void) { return 7.8f; }
         float battery_get_min_voltage(void) { return 7.7f; }
-        const int *sensors_get_distances(void) { return fake_distances; }
+        void sensors_get_distances(int out[6]) { memcpy(out, fake_distances, sizeof(fake_distances)); }
         int sensors_online_count(void) { return 6; }
         bool imu_is_ok(void) { return true; }
         float imu_get_yaw_rate(void) { return 0.0f; }
@@ -757,12 +758,11 @@ def write_source_harness(tmpdir, repo_root, screens_dir, funcs):
         bool control_is_running(void) { return false; }
         bool control_is_monitor(void) { return false; }
         bool control_is_countdown(void) { return false; }
-        bool wifi_status_is_ready(void) { return fake_wifi_ready; }
-        bool wifi_status_is_ap(void) { return fake_wifi_ap; }
-        int wifi_status_get_rssi(void) { return fake_wifi_rssi; }
-        const char *wifi_status_get_ssid(void) { return fake_wifi_ap ? "UmbreonAP" : "LabNet"; }
-        const char *wifi_status_get_ip(void) { return "192.168.4.1"; }
-        const char *wifi_status_get_ap_pass(void) { return "racepass123"; }
+        void wifi_status_get_copy(struct wifi_status *out) {
+            *out = (struct wifi_status){ .ready = fake_wifi_ready, .is_ap = fake_wifi_ap,
+                .rssi = fake_wifi_rssi, .ip = "192.168.4.1", .ap_pass = "racepass123" };
+            strcpy(out->ssid, fake_wifi_ap ? "UmbreonAP" : "LabNet");
+        }
         void wifi_cmd_send(const char *str) { (void)str; }
         void wifi_cmd_printf(const char *fmt, ...) { (void)fmt; }
         void wifi_log(const char *fmt, ...) { (void)fmt; }

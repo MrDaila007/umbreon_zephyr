@@ -82,7 +82,8 @@ static void draw_status_bar(void)
 /* ─── Sensor bars ────────────────────────────────────────────────────────── */
 static void draw_sensor_bars(void)
 {
-	const int *dist = sensors_get_distances();
+	int dist[SENSOR_COUNT];
+	sensors_get_distances(dist);
 	u8g2_SetFont(&u8g2, u8g2_font_5x7_tr);
 
 	/*
@@ -174,14 +175,16 @@ static int rssi_to_bars(int rssi)
 
 static void draw_wifi_strip(void)
 {
-	if (!wifi_status_is_ready()) {
+	struct wifi_status ws;
+	wifi_status_get_copy(&ws);
+	if (!ws.ready) {
 		return;
 	}
 
 	u8g2_DrawHLine(&u8g2, 0, 56, SCR_W);
 
-	bool is_ap = wifi_status_is_ap();
-	int  rssi  = wifi_status_get_rssi();
+	bool is_ap = ws.is_ap;
+	int rssi = ws.rssi;
 	int  bars  = is_ap ? 4 : rssi_to_bars(rssi);
 
 	/* 4 signal bars, increasing height (2/3/5/7 px), anchored at y=63 */

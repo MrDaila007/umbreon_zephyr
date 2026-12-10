@@ -9,7 +9,7 @@ void taho_init(void);
 /* Get current filtered speed in m/s */
 float taho_get_speed(void);
 
-/* Get current speed in m/s from the last pulse interval, like old get_speed() */
+/* Pulse interval speed aged since the last pulse; above 10 m/s use filtered speed. */
 float taho_get_instant_speed(void);
 
 /* Get raw pulse count (atomic) */

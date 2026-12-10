@@ -145,8 +145,8 @@ out:
 	return speed;
 }
 
-/* Port of old get_speed(): derive speed from the latest pulse interval.
- * This is intentionally lock-free for use in timing-sensitive control checks. */
+/* Use the pulse interval aged by elapsed time; implausible speeds fall back
+ * to the existing count/EMA estimate (which takes taho_speed_mutex). */
 float taho_get_instant_speed(void)
 {
 	struct car_settings c;
@@ -161,8 +161,11 @@ float taho_get_instant_speed(void)
 		return 0.0f;
 	}
 
-	return ((float)M_PI * c.wheel_diam_m * 1000000.0f) /
-	       ((float)c.encoder_holes * (float)interval_us);
+	/* An isolated short interval must decay as the pulse ages. */
+	uint32_t period_us = MAX(interval_us, elapsed_us);
+	float speed = ((float)M_PI * c.wheel_diam_m * 1000000.0f) /
+		      ((float)c.encoder_holes * (float)period_us);
+	return speed > 10.0f ? taho_get_speed() : speed;
 }
 
 uint32_t taho_get_count(void)

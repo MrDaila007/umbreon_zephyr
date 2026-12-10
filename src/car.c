@@ -291,9 +291,7 @@ void car_run_calibration(void)
 	k_msleep(1000);
 	wdt_feed_kick();
 
-	settings_lock();
-	cfg.calibrated = true;
-	settings_unlock();
+	settings_apply("CAL=1");
 	settings_save();
 
 	wifi_cmd_send("$T:CAL,phase=done\n");

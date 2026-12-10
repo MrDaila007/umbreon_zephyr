@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* ─── Runtime-configurable parameters ─────────────────────────────────────── */
@@ -86,8 +87,7 @@ struct car_settings {
 	int tach_glitch_filter_us;
 };
 
-/* Global configuration instance */
-extern struct car_settings cfg;
+/* Live configuration is private to settings.c. */
 
 /* ─── Sensor constants ────────────────────────────────────────────────────── */
 #define SENSOR_COUNT        6
@@ -120,6 +120,10 @@ bool settings_save(void);
 void settings_reset(void);
 
 /* Thread-safe config access */
-void settings_lock(void);
-void settings_unlock(void);
+void settings_defaults(struct car_settings *out);
+bool settings_validate(const struct car_settings *candidate);
+bool settings_parse(struct car_settings *candidate, const char *args);
+bool settings_candidate_edit(struct car_settings *candidate, size_t offset, double value);
+bool settings_apply(const char *args);
+bool settings_edit(size_t offset, double value);
 void settings_get_copy(struct car_settings *out);

@@ -7,14 +7,42 @@
 
 void sensors_init(void);
 
-/* Poll all sensors — updates internal distance array.
- * Returns pointer to static int[6] of distances in cm×10. */
-int *sensors_poll(void);
+/* sensors_init starts the sole periodic acquisition worker after initialization.
+ * Driver operations (including recovery/scan) serialize separately from readers.
+ * Counters wrap modulo 2^32; timestamps are host uptime, not exposure times. */
+struct sensor_sample_info {
+	int64_t last_read_ms;
+	uint32_t sequence;
+	uint32_t attempts;
+	uint32_t not_ready;
+	uint32_t errors;
+	uint32_t invalid_range;
+	uint32_t timing_budget_us;
+	uint8_t range_status;
+	bool available; /* complete sample since initialization/last recovery */
+};
 
-/* Poll only sensors selected by bitmask (BIT(IDX_LEFT) | BIT(IDX_RIGHT) etc.).
- * Unselected sensors keep their previous values.
- * Returns same pointer as sensors_poll(). */
-int *sensors_poll_mask(uint8_t mask);
+#define SENSOR_SCAN_HIST_BINS 8
+struct sensors_snapshot {
+	int distances[6]; /* millimeters; 9999 sentinel, unchanged ordering */
+	struct sensor_sample_info sample[6];
+	int online;
+	bool recovery;
+	bool recovering;
+	uint32_t restarts;
+	int64_t last_scan_ms;
+	uint32_t scans;
+	uint32_t overruns;
+	uint32_t last_scan_us;
+	uint32_t min_scan_us;
+	uint32_t max_scan_us;
+	uint64_t total_scan_us;
+	/* <=0.5, 1, 2, 5, 10, 20, 50 ms and >50 ms. Excludes mutex wait. */
+	uint32_t scan_hist[SENSOR_SCAN_HIST_BINS];
+	int64_t max_wait_ms;
+};
+
+void sensors_get_snapshot(struct sensors_snapshot *out);
 
 /* Get number of successfully initialized sensors */
 int sensors_online_count(void);
@@ -34,6 +62,5 @@ uint32_t sensors_restart_count(void);
 uint8_t sensors_i2c_scan_mask(void);
 int sensors_i2c_scan_count(void);
 
-/* Get pointer to last-polled distance array (6 values, cm×10).
- * Updated by sensors_poll() in control thread. Read-only. */
-const int *sensors_get_distances(void);
+/* Snapshot readers never wait for driver operations/recovery. */
+void sensors_get_distances(int out[6]);

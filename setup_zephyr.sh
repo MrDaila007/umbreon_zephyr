@@ -3,7 +3,7 @@
 # Setup Zephyr workspace for Umbreon roborace firmware.
 #
 # Usage:
-#   ./setup_zephyr.sh                       # full setup (default ~/zephyrproject-v4.4)
+#   ./setup_zephyr.sh                       # full setup (default /media/user/D/Misc/zephyrproject-v4.4)
 #   ./setup_zephyr.sh ~/my/workspace        # custom workspace path
 #   ./setup_zephyr.sh --version v4.1.0      # specific Zephyr version
 #   ./setup_zephyr.sh --patch-only [DIR]    # only apply flash patches (v4.1 only)
@@ -14,8 +14,8 @@ set -euo pipefail
 # ── Configuration ────────────────────────────────────────────────────────────
 ZEPHYR_VERSION="v4.4.0"
 ZEPHYR_SDK_VERSION="1.0.0"
-ZEPHYR_SDK_INSTALL_DIR="${HOME}/zephyr-sdk-${ZEPHYR_SDK_VERSION}"
-ZEPHYR_DIR="${HOME}/zephyrproject-v4.4"
+ZEPHYR_SDK_INSTALL_DIR="${ZEPHYR_SDK_INSTALL_DIR:-/media/user/D/Misc/zephyr-sdk-${ZEPHYR_SDK_VERSION}}"
+ZEPHYR_DIR="${ZEPHYR_DIR:-/media/user/D/Misc/zephyrproject-v4.4}"
 U8G2_REVISION="cbceaa1cab22ad63e41c2df684e173cd5433766e"
 
 ZEPHYR_PATCH_URL="https://github.com/zephyrproject-rtos/zephyr/commit/5d36e85b99a.patch"

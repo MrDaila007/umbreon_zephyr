@@ -43,6 +43,11 @@ config APP_CONTROL_PRIORITY
 	range 0 15
 	default 2
 
+config APP_SENSOR_STACK_SIZE
+	int "ToF acquisition thread stack size"
+	range 2048 8192
+	default 2048
+
 config APP_WIFI_CMD_STACK_SIZE
 	int "WiFi command thread stack size"
 	range 512 16384
@@ -149,6 +154,15 @@ config APP_BATTERY_SAMPLE_INTERVAL_MS
 	range 1 60000
 	default 50
 
+config APP_SENSOR_POLL_INTERVAL_MS
+	int "Independent ToF acquisition period in milliseconds"
+	range 5 1000
+	default 10
+	help
+	  Read ready continuous measurements independently of the control loop.
+	  Use 5 for a measured low-latency experiment. This does not change the
+	  20 ms optical timing budget. Overruns yield rather than catch up.
+
 config APP_SENSOR_I2C_SCAN_INTERVAL_MS
 	int "Sensor I2C health scan interval in milliseconds"
 	range 0 60000
@@ -170,7 +184,7 @@ config APP_SENSOR_I2C_SCAN_DEFAULT_ADDR
 
 config APP_VL53_I2C_BITRATE
 	int "VL53L0X I2C1 bus bitrate in Hz"
-	range 100000 1000000
+	range 100000 400000
 	default 400000
 	help
 	  I2C1 clock frequency for the six VL53L0X range sensors.
