@@ -49,6 +49,7 @@ button:active{background:#475569}
 .toast.ok{background:#15803d}.toast.err{background:#b91c1c}.toast.inf{background:#1d4ed8}
 .hid{display:none}
 .cb{font-size:18px;min-width:44px}
+#jC.jD{opacity:.3;pointer-events:none}
 .fs{font-size:11px;color:#64748b}
 #cLog{background:#020617;color:#22d3ee;font-family:monospace;font-size:11px;padding:6px;border-radius:4px;height:260px;overflow-y:auto;white-space:pre-wrap;word-break:break-all;border:1px solid #334155}
 #cLog .ct{color:#22d3ee}#cLog .cc{color:#a3e635}#cLog .cs{color:#f59e0b}#cLog .cr{color:#94a3b8}#cLog .cl{color:#c084fc}
@@ -78,6 +79,7 @@ button:active{background:#475569}
 <span id="nI" style="font-size:11px;color:#64748b;padding:2px 6px;background:#0f172a;border-radius:4px"></span>
 <span id="rssi" style="font-size:11px;font-weight:600;padding:2px 6px;background:#0f172a;border-radius:4px" class="hid"></span>
 <span class="bg stp" id="R">STOP</span>
+<span id="fwV" style="font-size:11px;color:#94a3b8;padding:2px 6px;background:#0f172a;border-radius:4px" class="hid"></span>
 <span id="bV" style="font-weight:600" class="hid">--V</span>
 <span style="color:#64748b" id="F">#0</span>
 </div>
@@ -185,6 +187,7 @@ button:active{background:#475569}
 <button onclick="mt('autotune')">Tune</button>
 <button onclick="mt('pidtune')">PID Tune</button>
 <button onclick="S('$TEST:reactive')">React</button>
+<button onclick="S('$BEEP')">Beep</button>
 <button onclick="mt('cal')">Calibrate</button>
 </div>
 <div class="bt" style="margin-top:4px">
@@ -226,6 +229,16 @@ button:active{background:#475569}
 <span id="dL" style="color:#ef4444;font-weight:600">LOCKED</span>
 </label>
 </div>
+<div style="display:flex;align-items:center;gap:8px">
+<label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+<input type="checkbox" id="aC" disabled>
+<span style="color:#f59e0b;font-weight:600">Anti-Collision</span>
+</label>
+</div>
+<div style="display:flex;justify-content:center">
+<canvas id="jC" class="jD" width="200" height="200" style="width:min(200px,60vw);height:min(200px,60vw);border-radius:50%;background:#0f172a;border:2px solid #334155;touch-action:none;cursor:crosshair"></canvas>
+</div>
+<div style="text-align:center;font-size:11px;color:#64748b;margin-top:2px"><span id="jI">Joystick: 0, 0.0</span></div>
 <div class="sr"><label>Steer</label><input type="range" id="dS" min="-1000" max="1000" step="50" value="0" disabled><span class="sv" id="dSV">0</span></div>
 <div class="sr"><label>Speed</label><input type="range" id="dV" min="0" max="3.0" step="0.1" value="0" disabled><span class="sv" id="dVV">0.0</span></div>
 <div class="bt">
@@ -326,6 +339,7 @@ button:active{background:#475569}
 <button onclick="cSc('$START')" style="background:#15803d">START</button>
 <button onclick="cSc('$STOP')" style="background:#b91c1c">STOP</button>
 <button onclick="cSc('$BAT')">BATTERY</button>
+<button onclick="cSc('$BEEP')">BEEP</button>
 </div>
 <div style="font-size:11px;color:#64748b;margin-top:6px">Diagnostics</div>
 <div class="cP">
@@ -351,6 +365,7 @@ button:active{background:#475569}
 <button onclick="cSc('$TEST:servo')">Servo</button>
 <button onclick="cSc('$TEST:taho')">Tacho</button>
 <button onclick="cSc('$TEST:reactive')">Reactive</button>
+<button onclick="cSc('$BEEP:1200,120')">Buzzer</button>
 <button onclick="if(confirm('Motor test — ESC will spin!'))cSc('$TEST:esc')">ESC ⚠</button>
 <button onclick="if(confirm('Motor test — wheels will spin!'))cSc('$TEST:speed')">Speed ⚠</button>
 <button onclick="if(confirm('Autotune — car will drive!'))cSc('$TEST:autotune')">Autotune ⚠</button>
@@ -373,7 +388,7 @@ button:active{background:#475569}
 <div class="toast" id="T"></div>
 
 <script>
-var ws,fc=0,di=null,lc='';
+var ws,fc=0,di=null,lc='',gS=[],jA=false;
 var sn=4; // detected sensor count (4 or 6)
 // Sensor geometry configs: [angles_deg, lat_offsets, colors]
 var SN4={SD:[45,0,0,-45],SL:[.09,.04,-.04,-.09],SC:['#2ca02c','#1f77b4','#ff7f0e','#d62728'],LB:['Left','Front-Left','Front-Right','Right']};
@@ -436,6 +451,7 @@ if(lc.indexOf('$SET:')===0)tt('Write fail: '+r,'err');
 else tt('NAK: '+r,'err');
 }
 else if(l.indexOf('$CFG:')===0)pC(l.slice(5));
+else if(l.indexOf('$BOOT:')===0)pBoot(l.slice(6));
 else if(l==='$STS:RUN')sR(1);
 else if(l==='$STS:MONITOR')sR(2);
 else if(l==='$STS:STARTING')sR(3);
@@ -464,7 +480,7 @@ else if(p.length===10)dSn(4); // default to 4+IMU
 fc++;
 Q('F').textContent='#'+fc;
 var sv=[];
-for(var i=0;i<sn;i++){sv[i]=parseInt(p[1+i]);var el=Q('s'+i);if(el)el.textContent=(sv[i]/10).toFixed(1)}
+for(var i=0;i<sn;i++){sv[i]=parseInt(p[1+i]);gS[i]=sv[i];var el=Q('s'+i);if(el)el.textContent=(sv[i]/10).toFixed(1)}
 var si=1+sn; // index after sensors
 Q('st').textContent=p[si];
 Q('sp').textContent=parseFloat(p[si+1]).toFixed(2)+' m/s';
@@ -493,11 +509,11 @@ KP:'PID Kp',KI:'PID Ki',KD:'PID Kd',MSP:'Min Spd \u00b5s',XSP:'Max Spd \u00b5s',
 MNP:'Min Steer',XNP:'Max Steer',NTP:'Neutral',ENH:'Enc Holes',WDM:'Wheel Diam',
 LMS:'Loop ms',SPD1:'Spd Clear',SPD2:'Spd Block',SLW:'Spd Slew',KOP:'Kick %',KOM:'Kick ms',COE1:'Coef Clear',COE2:'Coef Block',
 WDD:'Wrong Dir',RCW:'Race CW',STK:'Stuck Thr',STL:'Stall Thr',IMR:'IMU Rot',SVR:'Srv Rev',CAL:'Calibrated',TGF:'Glitch \u00b5s',BEN:'Bat Monitor',BML:'Bat Mult',BLV:'Bat Low V',IMU:'IMU',DBG:'Debug',SNS:'Sensors',SMX:'Max Range',
-CKU:'Corner Kick \u00b5s',RBC:'Rev Brk Cmd',RDC:'Rev Drv Cmd',RBM:'Rev Brk ms',RDM:'Rev Drv ms',LBM:'Long Brk ms',LDM:'Long Drv ms',LFS:'Long Fwd Spd',LFM:'Long Fwd ms'};
+CKU:'Corner Kick \u00b5s',RBC:'Rev Brk Cmd',RDC:'Rev Drv Cmd',RBM:'Rev Brk ms',RDM:'Rev Drv ms',LBM:'Long Brk ms',LDM:'Long Drv ms',LFS:'Long Fwd Spd',LFM:'Long Fwd ms',FWV:'Firmware'};
 var FL={KP:1,KI:1,KD:1,WDM:1,SPD1:1,SPD2:1,SLW:1,COE1:1,COE2:1,WDD:1,BML:1,BLV:1,LFS:1};
 var BL={RCW:1,IMR:1,SVR:1,CAL:1,BEN:1,IMU:1,DBG:1};
 var TT={FOD:'Расстояние до препятствия спереди (см×10). Порог для экстренного разворота.',SOD:'Минимальное расстояние сбоку для оценки "путь открыт" (см×10).',ACD:'Если все датчики ближе этого значения — путь полностью закрыт (см×10).',CFD:'Близкое препятствие прямо — аварийный порог (см×10).',KP:'Пропорциональный коэффициент PID регулятора скорости.',KI:'Интегральный коэффициент PID регулятора скорости.',KD:'Дифференциальный коэффициент PID регулятора скорости.',MSP:'Минимальная команда ESC для движения вперёд (µs, 1000–2000).',XSP:'Максимальная команда ESC вперёд (µs, 1000–2000).',BSP:'Минимальная команда ESC для заднего хода (µs, 1000–2000).',KOP:'Стартовый буст: добавочный % от диапазона ESC на kick_ms мс.',KOM:'Длительность стартового буста (мс).',CKU:'Дополнительный импульс ESC при входе в поворот (µs).',MNP:'Минимальный угол сервы (°). Полный поворот влево.',XNP:'Максимальный угол сервы (°). Полный поворот вправо.',NTP:'Нейтральное положение сервы (°). Прямолинейное движение.',ENH:'Количество импульсов на один оборот колеса (магниты/дырки).',WDM:'Диаметр колеса (мм). Используется для расчёта скорости в м/с.',TGF:'Фильтр помех тахометра: импульсы короче этого значения игнорируются (µs).',LMS:'Период главного цикла управления (мс).',SPD1:'Целевая скорость при открытом пути (м/с).',SPD2:'Целевая скорость при заблокированном пути (м/с).',SLW:'Максимальная скорость нарастания уставки скорости (м/с²). 0 = мгновенно.',COE1:'Коэффициент рулевого управления при открытом пути.',COE2:'Коэффициент рулевого управления при заблокированном пути.',WDD:'Угол отклонения для детектирования неверного направления (°).',RCW:'Направление трассы: включено = по часовой стрелке.',STK:'Порог счётчика застревания. При достижении — манёвр объезда.',STL:'Порог счётчика остановки ESC. При достижении — манёвр разблокировки.',RBC:'ESC-команда торможения перед реверсом (µs, −1000..0).',RDC:'ESC-команда заднего хода при коротком манёвре (µs, −1000..0).',RBM:'Время подачи тормозного импульса ESC перед задним ходом (мс).',RDM:'Длительность заднего хода при коротком манёвре (мс).',LBM:'Время торможения перед задним ходом в длинном манёвре (мс).',LDM:'Длительность заднего хода в длинном манёвре (мс).',LFS:'Ограничение скорости при движении вперёд в длинном манёвре (м/с).',LFM:'Длительность движения вперёд в длинном манёвре (мс).',IMR:'Повернуть IMU на 180°. Включить если гироскоп установлен перевёрнуто.',SVR:'Инвертировать направление сервы.',CAL:'Флаг калибровки ESC. Установить после процедуры калибровки.',BEN:'Включить мониторинг напряжения аккумулятора.',BML:'Множитель для пересчёта АЦП в вольты. Зависит от делителя напряжения.',BLV:'Порог низкого заряда аккумулятора (В). При достижении — предупреждение.'};
-var RO={IMU:1,DBG:1,SNS:1,SMX:1},OR={};
+var RO={IMU:1,DBG:1,SNS:1,SMX:1,FWV:1},ST={FWV:1},OR={};
 var GR=[
 ['\u26a0 Obstacles','FOD','SOD','ACD','CFD'],
 ['\u23f1 Speed','SPD1','SPD2','SLW','KOP','KOM','CKU','MSP','XSP','BSP'],
@@ -508,8 +524,27 @@ var GR=[
 ['\u2611 Flags','RCW','IMR','SVR','CAL','IMU','DBG'],
 ['\u26a1 Battery','BEN','BML','BLV'],
 ['\u2b50 Sensor','SNS','SMX'],
+['Firmware','FWV'],
 ['\u21ba Maneuver','RBC','RDC','RBM','RDM','LBM','LDM','LFS','LFM']
 ];
+
+function uFW(v,subj,rst){
+var el=Q('fwV');if(!el||!v)return;
+el.classList.remove('hid');
+el.textContent=v;
+var t='Firmware '+v;
+if(rst)t+=' | reset '+rst;
+if(subj)t+=' | '+subj;
+el.title=t;
+}
+
+function pBoot(d){
+var m=d.match(/(?:^|,)SNS=(\d+)/);if(m)dSn(parseInt(m[1]));
+var fw=(m=d.match(/(?:^|,)FW=([^,]+)/))?m[1].trim():'';
+var rst=(m=d.match(/(?:^|,)RST=([^,]+)/))?m[1].trim():'';
+var subj=(m=d.match(/(?:^|,)SUBJ=(.*)$/))?m[1].trim():'';
+if(fw)uFW(fw,subj,rst);
+}
 
 function pC(cfg){
 var el=Q('P');el.innerHTML='';OR={};
@@ -517,6 +552,7 @@ var vals={},ps=cfg.split(','),i,kv;
 for(i=0;i<ps.length;i++){kv=ps[i].split('=');if(kv.length>=2){vals[kv[0]]=kv[1];OR[kv[0]]=kv[1]}}
 // Detect sensor count from SNS config value
 if(vals['SNS']){var ns=parseInt(vals['SNS']);if(ns>0)dSn(ns)}
+if(vals['FWV'])uFW(vals['FWV']);
 for(var g=0;g<GR.length;g++){
 var grp=GR[g],name=grp[0];
 var hdr=document.createElement('div');
@@ -534,7 +570,7 @@ if(BL[k]){
 inp=document.createElement('input');inp.type='checkbox';inp.id='p_'+k;inp.checked=parseInt(v)!==0;
 inp.style.cssText='width:20px;height:20px;accent-color:#3b82f6';
 }else{
-inp=document.createElement('input');inp.type='number';inp.id='p_'+k;inp.value=v;
+inp=document.createElement('input');inp.type=ST[k]?'text':'number';inp.id='p_'+k;inp.value=v;
 inp.step=FL[k]?'0.01':'1';
 }
 if(RO[k])inp.disabled=true;
@@ -611,14 +647,97 @@ Q('dS').oninput=function(){Q('dSV').textContent=this.value};
 Q('dV').oninput=function(){Q('dVV').textContent=parseFloat(this.value).toFixed(1)};
 function dT(en){
 S(en?'$DRVEN':'$DRVOFF');
-Q('dS').disabled=!en;Q('dV').disabled=!en;Q('dG').disabled=!en;
+Q('dS').disabled=!en;Q('dV').disabled=!en;Q('dG').disabled=!en;Q('aC').disabled=!en;
+Q('jC').className=en?'':'jD';
 Q('dL').textContent=en?'ENABLED':'LOCKED';
 Q('dL').style.color=en?'#22c55e':'#ef4444';
-if(!en)dX();
+if(!en){jA=false;jD(0,0);dX()}
 }
-function dO(){if(di||!Q('dE').checked)return;di=setInterval(function(){S('$DRV:'+Q('dS').value+','+Q('dV').value)},200)}
-function dX(){if(di){clearInterval(di);di=null}S('$DRV:0,0');dC()}
-function dC(){Q('dS').value=0;Q('dSV').textContent='0';Q('dV').value=0;Q('dVV').textContent='0.0'}
+function dO(){if(di||!Q('dE').checked)return;di=setInterval(function(){
+var st=parseInt(Q('dS').value),sp=parseFloat(Q('dV').value);
+if(Q('aC').checked&&gS.length>=sn){var r=cA(st,sp);st=r[0];sp=r[1]}
+if(!(sp>=0))sp=0; /* reverse unsupported by the car: $NAK:bad_drv would let the 500 ms timeout stop it */
+S('$DRV:'+st+','+sp)
+},200)}
+function dX(){if(di){clearInterval(di);di=null}S('$DRV:0,0');dC();jD(0,0)}
+function dC(){Q('dS').value=0;Q('dSV').textContent='0';Q('dV').value=0;Q('dVV').textContent='0.0';Q('jI').textContent='Joystick: 0, 0.0'}
+
+// --- Joystick ---
+function jD(nx,ny){
+var c=Q('jC'),x=c.getContext('2d'),w=c.width,h=c.height,r=w/2;
+x.clearRect(0,0,w,h);
+x.strokeStyle='#334155';x.lineWidth=1;
+x.beginPath();x.arc(r,r,r-2,0,6.283);x.stroke();
+x.strokeStyle='#1e293b';x.lineWidth=1;
+x.beginPath();x.moveTo(r,4);x.lineTo(r,w-4);x.stroke();
+x.beginPath();x.moveTo(4,r);x.lineTo(w-4,r);x.stroke();
+x.strokeStyle='#1e293b';
+x.beginPath();x.arc(r,r,r*0.1,0,6.283);x.stroke();
+var kx=r+nx*(r-10),ky=r-ny*(r-10);
+x.fillStyle=jA?'#3b82f6':'#64748b';
+x.beginPath();x.arc(kx,ky,12,0,6.283);x.fill();
+x.strokeStyle='#e2e8f0';x.lineWidth=2;
+x.beginPath();x.arc(kx,ky,12,0,6.283);x.stroke();
+}
+function jP(e){
+var c=Q('jC'),b=c.getBoundingClientRect();
+var cx=b.width/2,cy=b.height/2;
+var dx=(e.clientX-b.left-cx)/cx,dy=(cy-(e.clientY-b.top))/cy;
+var d=Math.sqrt(dx*dx+dy*dy);
+if(d>1){dx/=d;dy/=d}
+if(d<0.1){dx=0;dy=0}
+return[dx,dy];
+}
+function jU(dx,dy){
+var st=Math.round(dx*1000/50)*50;
+st=Math.max(-1000,Math.min(1000,st));
+var sp=Math.round(dy*5)/10;
+sp=Math.max(0,Math.min(0.5,sp)); /* no reverse: car $DRV accepts 0..5 m/s only */
+Q('dS').value=st;Q('dSV').textContent=st;
+Q('dV').value=sp;Q('dVV').textContent=sp.toFixed(1);
+Q('jI').textContent='Joystick: '+st+', '+sp.toFixed(1);
+jD(dx,dy);
+}
+(function(){
+var c=Q('jC');
+c.addEventListener('pointerdown',function(e){
+if(!Q('dE').checked)return;
+e.preventDefault();c.setPointerCapture(e.pointerId);
+jA=true;var p=jP(e);jU(p[0],p[1]);dO();
+});
+c.addEventListener('pointermove',function(e){
+if(!jA)return;var p=jP(e);jU(p[0],p[1]);
+});
+c.addEventListener('pointerup',function(e){
+if(!jA)return;jA=false;jU(0,0);jD(0,0);dX();
+});
+c.addEventListener('pointercancel',function(e){
+if(!jA)return;jA=false;jU(0,0);jD(0,0);dX();
+});
+})();
+jD(0,0);
+
+// --- Anti-Collision ---
+function cA(st,sp){
+var cfg=SC(),fMin=9999,lMin=9999,rMin=9999;
+for(var i=0;i<sn;i++){
+var d=gS[i]/10;
+if(d<=0||d>800)continue;
+if(cfg.SD[i]===0)fMin=Math.min(fMin,d);
+else if(cfg.SD[i]>0)lMin=Math.min(lMin,d);
+else rMin=Math.min(rMin,d);
+}
+if(sp>0){
+if(fMin<=10)sp=0;
+else if(fMin<=15)sp*=(fMin-10)/5;
+}
+if(lMin<=10){if(st<0)st=0;st+=200}
+else if(lMin<=15&&st<0){st=Math.round(st*(lMin-10)/5);st+=Math.round((15-lMin)/5*100)}
+if(rMin<=10){if(st>0)st=0;st-=200}
+else if(rMin<=15&&st>0){st=Math.round(st*(rMin-10)/5);st-=Math.round((15-rMin)/5*100)}
+st=Math.max(-1000,Math.min(1000,st));
+return[st,sp];
+}
 
 // --- Servo Cal ---
 var cm=40,cn2=90,cx=140,ca=90,cs=0;

@@ -37,6 +37,7 @@ Fields are comma-separated integers. The number of sensor fields varies (4 or 6 
 | `$TR:<data>` | Test result data |
 | `$TDONE:<name>` | Test complete |
 | `$BAT:<voltage>` | Battery voltage |
+| `$BOOT:SNS=...,FW=...,RST=...,SUBJ=...` | Firmware boot metadata |
 | `$RSSI:<dBm>` | WiFi signal strength |
 | `$RUN:<state>,<stuck>,<turns>,<clear>,<diff>` | Run sub-state telemetry (every 200 ms) |
 | `$L:<text>` | Debug log line (when `$LOG:ON` active) |
@@ -65,6 +66,8 @@ Fields are comma-separated integers. The number of sensor fields varies (4 or 6 
 | `$LOAD` | Load config from flash |
 | `$RST` | Reset to defaults |
 | `$BAT` | Request battery voltage |
+| `$BEEP` | Play default piezo buzzer chime |
+| `$BEEP:<freq>,<ms>` | Play buzzer tone, clamped by firmware |
 | `$DIAG` | Request diagnostics |
 | `$SNS` | Request sensor details |
 | `$IMU` | Request IMU status |
