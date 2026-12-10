@@ -630,63 +630,7 @@ def write_source_harness(tmpdir, repo_root, screens_dir, funcs):
             .tach_glitch_filter_us = 50,
         };
 
-        const struct param_desc params[PARAM_COUNT] = {
-            {"FOD","Front Obs",PT_INT,10,100,50,9000,0,1},
-            {"SOD","Side Open",PT_INT,10,100,50,9000,0,1},
-            {"ACD","All Close",PT_INT,10,100,50,9000,0,1},
-            {"CFD","Close Frt",PT_INT,10,100,50,9000,0,1},
-            {"KP","PID Kp",PT_FLOAT,0.1f,1.0f,0,5000,0,1},
-            {"KI","PID Ki",PT_FLOAT,0.5f,5.0f,0,10000,0,1},
-            {"KD","PID Kd",PT_FLOAT,0.05f,0.5f,0,2000,0,1},
-            {"MSP","Min Spd",PT_INT,5,20,1000,2000,0,1},
-            {"XSP","Max Spd",PT_INT,5,20,1000,2000,0,1},
-            {"BSP","Min Bck",PT_INT,5,20,1000,2000,0,1},
-            {"KOP","Kick %",PT_FLOAT,0.5f,2.0f,0,80.0f,0,1},
-            {"KOM","Kick ms",PT_INT,10,50,0,5000,0,1},
-            {"CKU","Crn Kick",PT_INT,1,5,0,120,0,1},
-            {"MNP","Srv Min",PT_INT,1,5,0,180,0,1},
-            {"XNP","Srv Max",PT_INT,1,5,0,180,0,1},
-            {"NTP","Srv Neu",PT_INT,1,5,0,180,0,1},
-            {"ENH","Enc Holes",PT_INT,1,10,1,2000,0,1},
-            {"WDM","Wheel mm",PT_FLOAT,1,10,10,1000,0,1000},
-            {"TGF","Tach Flt",PT_INT,1,10,1,500,0,1},
-            {"LMS","Loop ms",PT_INT,5,10,10,1000,0,1},
-            {"SPD1","Spd Clr",PT_FLOAT,0.1f,0.5f,0,5.0f,0,1},
-            {"SPD2","Spd Blk",PT_FLOAT,0.1f,0.5f,0,5.0f,0,1},
-            {"SLW","Spd Slew",PT_FLOAT,0.05f,0.2f,0,20.0f,0,1},
-            {"COE1","Coe Clr",PT_FLOAT,0.05f,0.1f,0,5.0f,0,1},
-            {"COE2","Coe Blk",PT_FLOAT,0.05f,0.1f,0,5.0f,0,1},
-            {"WDD","Wrong Dir",PT_FLOAT,5.0f,20.0f,1,360,0,1},
-            {"RCW","Race CW",PT_BOOL,1,1,0,1,0,1},
-            {"STK","Stuck Thr",PT_INT,1,5,0,1000,0,1},
-            {"STL","Stall Thr",PT_INT,1,5,0,1000,0,1},
-            {"WDT","Det Mode",PT_BOOL,1,1,0,1,0,1},
-            {"WMT","Mnv Mode",PT_BOOL,1,1,0,1,0,1},
-            {"WST","Sens Thr",PT_FLOAT,1.0f,5.0f,-10000,10000,0,1},
-            {"RBC","Rev Brk",PT_INT,5,20,-1000,0,0,1},
-            {"RDC","Rev Drv",PT_INT,5,20,-1000,0,0,1},
-            {"RBM","Brk ms",PT_INT,10,100,0,5000,0,1},
-            {"RDM","Drv ms",PT_INT,10,100,0,5000,0,1},
-            {"LBM","LBrk ms",PT_INT,10,100,0,5000,0,1},
-            {"LDM","LDrv ms",PT_INT,10,100,0,5000,0,1},
-            {"LFS","Long Fwd",PT_FLOAT,0.01f,0.05f,0,2.0f,0,1},
-            {"LFM","LFwd ms",PT_INT,10,100,0,5000,0,1},
-            {"BSM","Burst Stp",PT_INT,10,50,0,5000,0,1},
-            {"BPS","Burst Str",PT_INT,5,20,0,5000,0,1},
-            {"BFS","Burst Spd",PT_FLOAT,0.1f,0.5f,0,5.0f,0,1},
-            {"BFM","Burst ms",PT_INT,10,100,0,5000,0,1},
-            {"IMR","IMU Rot",PT_BOOL,1,1,0,1,0,1},
-            {"SVR","Srv Rev",PT_BOOL,1,1,0,1,0,1},
-            {"CAL","Calibr.",PT_BOOL,1,1,0,1,0,1},
-            {"BEN","Bat En",PT_BOOL,1,1,0,1,0,1},
-            {"BML","Bat Mult",PT_FLOAT,0.1f,0.5f,0.1f,20.0f,0,1},
-            {"BLV","Bat Low V",PT_FLOAT,0.1f,0.5f,0.1f,20.0f,0,1},
-        };
-        const struct param_group groups[GROUP_COUNT] = {
-            {"Obstacles",0,4}, {"PID",4,3}, {"Speed/ESC",7,6},
-            {"Steering",13,3}, {"Tachometer",16,3}, {"Control",19,6},
-            {"Navigation",25,7}, {"Maneuver",32,12}, {"Hardware",44,6},
-        };
+        /* params[] / groups[] come from src/settings_menu.c (shared/settings_params.def). */
         const struct test_item tests[TEST_COUNT] = {
             {"lidar","Lidar Scan",false}, {"servo","Servo Sweep",false},
             {"taho","Tachometer",false}, {"esc","ESC Test",true},
@@ -832,6 +776,7 @@ def run_source_harness(repo_root, screens_dir, funcs):
         harness = write_source_harness(tmp, repo_root, screens_dir, funcs)
         exe = Path(tmp) / "screen_harness"
         sources = [str(harness)] + [str(p) for p in sorted(Path(screens_dir).glob("screen_*.c"))]
+        sources.append(str(Path(repo_root) / "src" / "settings_menu.c"))
         logo_c = Path(repo_root) / "src" / "assets" / "umbreon_logo.c"
         if logo_c.exists():
             sources.append(str(logo_c))
