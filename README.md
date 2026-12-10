@@ -374,7 +374,7 @@ shown in yellow. Real overlaps are red and block CI.
 | `control.c/h` | Main control loop: wall-follow, stuck detection |
 | `wifi_cmd.c/h` | UART1 command protocol (ESP8266 WiFi bridge), WiFi status state |
 | `wifi_cipher.h` | Shared XOR+hex cipher for Pico↔ESP credential exchange |
-| `settings.c/h` | NVS storage for 31 configurable parameters |
+| `settings.c/h` | NVS storage and live copy of the configurable parameters (`shared/settings_params.def`) |
 | `battery.c/h` | ADC monitoring, low-voltage cutoff |
 | `tests.c/h` | 8 diagnostic test routines |
 | `track_learn.c/h` | Track profile recording and race replay |
@@ -458,26 +458,12 @@ CSV stream at ~25 Hz:
 
 ## Configuration Parameters ($GET/$SET)
 
-Authoritative defaults and new keys are in **`src/settings.c`** and
-**[docs/wifi-protocol.md](docs/wifi-protocol.md)**. Summary:
-
-| Key | Description | Default (see `settings.c`) |
-|-----|-------------|----------------------------|
-| FOD/SOD/ACD/CFD | Obstacle / stuck thresholds | `DEFAULT_*` in `settings.h` |
-| KP/KI/KD | PID gains | From on-track pidtune seed |
-| MSP/XSP/BSP | ESC µs limits | 1540 / 1600 / 1460 |
-| MNP/XNP/NTP | Servo limits (°) | 60 / 120 / 90 |
-| ENH / WDM | Encoder / wheel | 68 / 0.060 m |
-| LMS | Loop period (ms) | 40 |
-| SPD1 / SPD2 | Cruise speeds (m/s) | ~0.48 / 0.32 |
-| SLW | Setpoint slew (m/s per s; 0=off) | 0.85 |
-| KOP / KOM / CKU | Start kick %, duration, steering-load extra µs | 18 / 300 / 30 |
-| COE1/COE2 | Steering gain clear/blocked | 0.28 / 0.65 |
-| RBC/RDC/RBM/RDM | Short reverse escape command/timing | see `settings.c` |
-| LBM/LDM/LFS/LFM | Wrong-direction recovery reverse/forward timing | see `settings.c` |
-| WDD / RCW / STK / STL / IMR / SVR / CAL | Navigation & hardware flags | see `settings.c` |
-| BEN / BML / BLV | Battery monitor / scale / low (V) | 0 / 4.85 / 6.0 |
-| TGF | Tachometer glitch filter (µs) | 500 |
+Every settable key (range, default, unit, OLED label, web tooltip) is defined
+once in **`shared/settings_params.def`**. The car firmware expands it for
+validation, defaults, the `$CFG` reply and the OLED menu;
+`python3 tools/gen_settings.py` regenerates the ESP8266 web UI table and the
+key table in **[docs/wifi-protocol.md](docs/wifi-protocol.md#configuration-parameters)**,
+which is the reference list. Host tests fail if the generated copies are stale.
 
 ## TODO
 

@@ -415,7 +415,7 @@ once to enable automatic patch bumps before each commit, or use
 
 ## Configuration Parameters
 
-Compile-time defaults are in `src/settings.c` (`set_defaults()`). **`$LOAD`**
+Compile-time defaults are in `shared/settings_params.def` (expanded by `settings_defaults()`). **`$LOAD`**
 restores the last **`$SAVE`** blob; **`$RST`** resets to these defaults. NVS
 format version may bump when new fields are added; firmware keeps migration code
 for recent saved versions and fills new fields from defaults.

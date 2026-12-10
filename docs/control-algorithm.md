@@ -61,7 +61,7 @@ The steering coefficient adapts to the situation:
 - **Clear path** (front distance ≥ FOD): `coef = COE1` — gentle turns
 - **Blocked path** (front distance < FOD): `coef = COE2` — sharper turns
 
-See `settings.c` for current defaults (`COE1` / `COE2`).
+See `shared/settings_params.def` for current defaults (`COE1` / `COE2`).
 
 ## Speed Selection
 
