@@ -364,7 +364,9 @@ shown in yellow. Real overlaps are red and block CI.
 
 | File | Purpose |
 |------|---------|
-| `main.c` | Subsystem initialization, watchdog setup |
+| `main.c` | Subsystem initialization, reset-cause report |
+| `failsafe.c/h` | Fatal-error handler (ESC/servo neutral, fault record, reboot), control-thread-only watchdog, reset cause |
+| `blackbox.c/h` | Reset-surviving per-tick ring + fault record, `$BBOX` dump |
 | `car.c/h` | PWM servo/ESC control, PID speed controller |
 | `sensors.c/h` | 6x VL53L0X polling via Zephyr sensor API |
 | `imu.c/h` | MPU-6050 gyro Z, calibration, heading integration |

@@ -16,6 +16,13 @@
 #include "battery.h"
 #include "buzzer.h"
 #include "display.h"
+#include "maneuver.h"
+#include "debug_trace.h"
+#include "failsafe.h"
+#include "blackbox.h"
+#include "test_guard.h"
+#include "async_cmd.h"
+#include "fault_inject.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
@@ -41,6 +48,9 @@ static bool monitor_mode;
 static int manual_steer;
 static float manual_speed;
 static int64_t last_drv_ms;
+/* Raw $ESC/$SRV output is held 500 ms from the last command (UMB-10). */
+static bool raw_hold;
+static int64_t last_raw_ms;
 
 enum control_start_state {
 	CTRL_START_IDLE = 0,
@@ -65,9 +75,11 @@ static K_SEM_DEFINE(timeout_wake, 0, 1);
 static K_THREAD_STACK_DEFINE(timeout_stack, 2048);
 static struct k_thread timeout_thread_data;
 
-/* Caller holds start_state_mutex. This also invalidates pending work. */
+/* Caller holds start_state_mutex. This also invalidates pending work and
+ * cancels a running $TEST before the neutral writes (UMB-1). */
 static void neutralize_locked(void)
 {
+	test_guard_cancel("neutral");
 	mode_generation++;
 	start_cancel_requested = true;
 	start_state = CTRL_START_IDLE;
@@ -76,9 +88,18 @@ static void neutralize_locked(void)
 	monitor_mode = false;
 	manual_steer = 0;
 	manual_speed = 0.0f;
+	raw_hold = false;
 	car_write_speed(0); /* includes PID reset */
 	car_write_steer(0);
 	k_sem_give(&timeout_wake);
+}
+
+/* Stop source: names the $TEST cancel and drops queued async work. */
+static void stop_locked(const char *src)
+{
+	test_guard_cancel(src);
+	async_cmd_purge();
+	neutralize_locked();
 }
 
 static bool work_is_current_locked(void)
@@ -122,22 +143,26 @@ static void guarded_pid(void)
 }
 
 /* The semaphore only requests deadline recomputation. Expiry and a fresh DRV
- * serialize on the same lock; an old wakeup cannot stop a newer command. */
+ * or raw $ESC/$SRV serialize on the same lock; an old wakeup cannot stop a
+ * newer command. Manual drive and raw hold are exclusive (raw needs DRVOFF,
+ * every mode entry neutralizes). */
 static int64_t manual_timeout_check(void)
 {
 	int64_t wait_ms = -1;
-	bool expired = false;
+	const char *expired = NULL;
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	if (drv_enabled && manual_mode) {
-		wait_ms = last_drv_ms + 500 - k_uptime_get();
+	bool drv = drv_enabled && manual_mode;
+	if (drv || raw_hold) {
+		wait_ms = (drv ? last_drv_ms : last_raw_ms) + 500 - k_uptime_get();
 		if (wait_ms <= 0) {
-			neutralize_locked();
-			expired = true;
+			expired = drv ? "drv_timeout" : "raw_timeout";
+			stop_locked(expired);
 			wait_ms = -1;
 		}
 	}
 	k_mutex_unlock(&start_state_mutex);
 	if (expired) {
+		dbg_ev("STOP", "src=%s", expired);
 		display_notify_run_state(false);
 		wifi_cmd_send("$STS:STOP\n");
 	}
@@ -160,21 +185,27 @@ static void check_battery_cutoff(const struct car_settings *c, int64_t now)
 	float voltage = battery_get_voltage();
 	bool low = c->bat_enabled && voltage > 0.5f && voltage < c->bat_low;
 	bool stopped = false;
+	bool cleared = false;
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
 	if (low) {
 		if (bat_low_since < 0)
 			bat_low_since = now;
 		if (now - bat_low_since > 10000 && !cutoff_active) {
 			cutoff_active = true;
-			neutralize_locked();
+			stop_locked("cutoff");
 			stopped = true;
 		}
 	} else {
 		bat_low_since = -1;
+		cleared = cutoff_active;
 		cutoff_active = false;
 	}
 	k_mutex_unlock(&start_state_mutex);
+	if (cleared)
+		dbg_ev("BAT_CUTOFF", "state=off,v=%.2f", (double)voltage);
 	if (stopped) {
+		dbg_ev("BAT_CUTOFF", "state=on,v=%.2f", (double)voltage);
+		dbg_ev("STOP", "src=cutoff");
 		display_notify_run_state(false);
 		wifi_cmd_send("$STS:STOP\n");
 		wifi_cmd_send("$T:BAT,phase=LOW_VOLTAGE_CUTOFF\n");
@@ -353,29 +384,9 @@ static int clamp_steer_cmd(int steer)
  * after forward motion as BRAKE.  Must send brake → neutral → reverse
  * to engage actual reverse. */
 
-extern void wdt_feed_kick(void);
-
 #define REVERSE_MIN_DIST  0.13f   /* metres before checking front clear */
 
-enum mnv_phase {
-	MNV_NONE = 0,
-	/* stuck-escape (go_back) */
-	MNV_BACK_WAIT_STOP,
-	MNV_BACK_BRAKE,
-	MNV_BACK_NEUTRAL,
-	MNV_BACK_REVERSE,
-	/* wrong-direction (go_back_long) */
-	MNV_LONG_WAIT_STOP,
-	MNV_LONG_BRAKE,
-	MNV_LONG_NEUTRAL,
-	MNV_LONG_REVERSE,
-	MNV_LONG_FORWARD,
-	/* wrong-direction burst (Danila-style) */
-	MNV_BURST_STOP,
-	MNV_BURST_PRE_STEER,
-	MNV_BURST_FORWARD,
-};
-
+/* enum mnv_phase lives in maneuver.h (shared with debug_trace.c). */
 static enum mnv_phase mnv;
 static int64_t  mnv_deadline;
 static int      mnv_steer;
@@ -383,6 +394,15 @@ static uint32_t mnv_start_count;
 static int      mnv_alt;
 static bool     mnv_burst_chain;
 static float    turns_sensor;
+
+/* All phase changes go through here so $EV:MNV reports each transition. */
+static void mnv_enter(enum mnv_phase phase)
+{
+	if (phase != mnv) {
+		mnv = phase;
+		dbg_mnv(phase);
+	}
+}
 
 /* ── Maneuver starters ──────────────────────────────────────────────────── */
 
@@ -405,7 +425,7 @@ static void maneuver_start_back(const struct car_settings *c)
 	guarded_speed(0);
 	mnv_burst_chain = false;
 	mnv_deadline = k_uptime_get() + c->reverse_drive_ms;
-	mnv = MNV_BACK_WAIT_STOP;
+	mnv_enter(MNV_BACK_WAIT_STOP);
 	stuck_time = 0;
 }
 
@@ -417,7 +437,7 @@ static void maneuver_start_burst(const struct car_settings *c)
 	guarded_steer(mnv_steer);
 	mnv_burst_chain = true;
 	mnv_deadline = k_uptime_get() + c->burst_stop_ms;
-	mnv = MNV_BURST_STOP;
+	mnv_enter(MNV_BURST_STOP);
 	stuck_time = 0;
 }
 
@@ -428,7 +448,7 @@ static void maneuver_start_long(const struct car_settings *c)
 	guarded_steer(c->race_cw ? 1000 : -1000);
 	mnv_burst_chain = false;
 	mnv_deadline = k_uptime_get() + 2000;
-	mnv = MNV_LONG_WAIT_STOP;
+	mnv_enter(MNV_LONG_WAIT_STOP);
 }
 
 static float control_taho_get_speed(void)
@@ -455,7 +475,7 @@ static void maneuver_tick(const struct car_settings *c)
 			guarded_steer(mnv_steer);
 			guarded_speed(c->reverse_brake_cmd);
 			mnv_deadline = now + c->reverse_brake_ms;
-			mnv = MNV_BACK_BRAKE;
+			mnv_enter(MNV_BACK_BRAKE);
 		}
 		break;
 
@@ -463,7 +483,7 @@ static void maneuver_tick(const struct car_settings *c)
 		if (now >= mnv_deadline) {
 			guarded_speed(0);
 			mnv_deadline = now + 80;
-			mnv = MNV_BACK_NEUTRAL;
+			mnv_enter(MNV_BACK_NEUTRAL);
 		}
 		break;
 
@@ -473,7 +493,7 @@ static void maneuver_tick(const struct car_settings *c)
 			mnv_start_count = taho_get_count();
 			mnv_alt = 0;
 			mnv_deadline = now + c->reverse_drive_ms;
-			mnv = MNV_BACK_REVERSE;
+			mnv_enter(MNV_BACK_REVERSE);
 		}
 		break;
 
@@ -498,13 +518,13 @@ static void maneuver_tick(const struct car_settings *c)
 				guarded_steer(c->race_cw ? -1000 : 1000);
 				guarded_speed_ms(c->burst_forward_speed);
 				mnv_deadline = now + c->burst_forward_ms;
-				mnv = MNV_BURST_FORWARD;
+				mnv_enter(MNV_BURST_FORWARD);
 				break;
 			}
 			guarded_steer(mnv_steer);
 			imu_reset_heading();
 			send_run_state(RUN_REVERSE, 0, turns, 0, mnv_steer);
-			mnv = MNV_NONE;
+			mnv_enter(MNV_NONE);
 			break;
 		}
 
@@ -526,7 +546,7 @@ static void maneuver_tick(const struct car_settings *c)
 		if (control_taho_get_speed() < 0.1f || now >= mnv_deadline) {
 			guarded_speed(c->reverse_brake_cmd);
 			mnv_deadline = now + c->long_reverse_brake_ms;
-			mnv = MNV_LONG_BRAKE;
+			mnv_enter(MNV_LONG_BRAKE);
 		}
 		break;
 
@@ -534,7 +554,7 @@ static void maneuver_tick(const struct car_settings *c)
 		if (now >= mnv_deadline) {
 			guarded_speed(0);
 			mnv_deadline = now + 80;
-			mnv = MNV_LONG_NEUTRAL;
+			mnv_enter(MNV_LONG_NEUTRAL);
 		}
 		break;
 
@@ -542,7 +562,7 @@ static void maneuver_tick(const struct car_settings *c)
 		if (now >= mnv_deadline) {
 			guarded_speed(c->reverse_drive_cmd);
 			mnv_deadline = now + c->long_reverse_drive_ms;
-			mnv = MNV_LONG_REVERSE;
+			mnv_enter(MNV_LONG_REVERSE);
 		}
 		break;
 
@@ -552,7 +572,7 @@ static void maneuver_tick(const struct car_settings *c)
 			guarded_steer(c->race_cw ? -700 : 700);
 			guarded_speed_ms(MIN(c->spd_blocked, c->long_forward_speed_cap));
 			mnv_deadline = now + c->long_forward_ms;
-			mnv = MNV_LONG_FORWARD;
+			mnv_enter(MNV_LONG_FORWARD);
 		}
 		break;
 
@@ -563,7 +583,7 @@ static void maneuver_tick(const struct car_settings *c)
 			turns_sensor = 0.0f;
 			imu_reset_heading();
 			send_run_state(RUN_WRONG_DIR, 0, turns, 0, 0);
-			mnv = MNV_NONE;
+			mnv_enter(MNV_NONE);
 		}
 		break;
 
@@ -573,14 +593,14 @@ static void maneuver_tick(const struct car_settings *c)
 		if (now >= mnv_deadline) {
 			guarded_steer(mnv_steer);
 			mnv_deadline = now + c->burst_pre_steer_ms;
-			mnv = MNV_BURST_PRE_STEER;
+			mnv_enter(MNV_BURST_PRE_STEER);
 		}
 		break;
 
 	case MNV_BURST_PRE_STEER:
 		if (now >= mnv_deadline) {
 			mnv_deadline = k_uptime_get() + c->reverse_drive_ms;
-			mnv = MNV_BACK_WAIT_STOP;
+			mnv_enter(MNV_BACK_WAIT_STOP);
 		}
 		break;
 
@@ -591,12 +611,12 @@ static void maneuver_tick(const struct car_settings *c)
 			turns_sensor = 0.0f;
 			imu_reset_heading();
 			send_run_state(RUN_WRONG_DIR, 0, turns, 0, 0);
-			mnv = MNV_NONE;
+			mnv_enter(MNV_NONE);
 		}
 		break;
 
 	default:
-		mnv = MNV_NONE;
+		mnv_enter(MNV_NONE);
 		break;
 	}
 }
@@ -645,19 +665,22 @@ static bool recover_sensors_while_stopped(void)
 	bool manual = recovery_pending;
 	recovery_pending = false;
 	recovery_active = true;
-	neutralize_locked();
+	stop_locked("recovery");
 	k_mutex_unlock(&start_state_mutex);
-	mnv = MNV_NONE;
+	mnv_enter(MNV_NONE);
 	stuck_time = 0;
 	stall_time = 0;
 	run_state = RUN_SENSOR_RECOVERY;
 	display_notify_run_state(false);
+	dbg_ev("STOP", "src=recovery");
+	dbg_ev("SNS_REC", "state=start,manual=%d", manual ? 1 : 0);
 	send_run_state(RUN_SENSOR_RECOVERY, 0, turns, 0, 0);
 	wifi_cmd_printf("$T:SNS,phase=%srecovery_start\n", manual ? "manual_" : "");
 	bool ok = sensors_recover_all();
 	wifi_cmd_printf("$T:SNS,phase=%srecovery_done,ok=%d,online=%d,restarts=%u\n",
 			manual ? "manual_" : "", ok ? 1 : 0, sensors_online_count(),
 			(unsigned int)sensors_restart_count());
+	dbg_ev("SNS_REC", "state=end,ok=%d,online=%d", ok ? 1 : 0, sensors_online_count());
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
 	recovery_active = false;
 	k_mutex_unlock(&start_state_mutex);
@@ -808,7 +831,8 @@ static void work(const struct car_settings *c)
 	/* ── Stuck detection ───────────────────────────────────────────────── */
 	bool c_fl = s[IDX_FRONT_LEFT]  < c->close_front_dist;
 	bool c_fr = s[IDX_FRONT_RIGHT] < c->close_front_dist;
-	bool low_speed = control_taho_get_speed() < 0.1f;
+	float measured_speed = control_taho_get_speed();
+	bool low_speed = measured_speed < 0.1f;
 	bool blocked = c_fl || c_fr;
 
 	/* Path 1: sensor-confirmed wall hit — fast trigger.
@@ -820,6 +844,8 @@ static void work(const struct car_settings *c)
 		stuck_time = 0;
 	}
 	if (stuck_time > c->stuck_thresh) {
+		dbg_ev("STUCK", "fl=%d,fr=%d,ticks=%d", s[IDX_FRONT_LEFT], s[IDX_FRONT_RIGHT],
+		       stuck_time);
 		maneuver_start_back(c);
 #if IS_ENABLED(CONFIG_APP_RUN_PROFILING)
 		prof_stuck_us = prof_elapsed_us(prof_mark, prof_now_cyc());
@@ -835,6 +861,7 @@ static void work(const struct car_settings *c)
 		stall_time = 0;
 	}
 	if (stall_time > c->stall_thresh) {
+		dbg_ev("STALL", "spd=%.2f,tgt=%.2f", (double)measured_speed, (double)spd);
 		stall_time = 0;
 		maneuver_start_back(c);
 #if IS_ENABLED(CONFIG_APP_RUN_PROFILING)
@@ -872,6 +899,9 @@ static void work(const struct car_settings *c)
 	}
 
 	if (wrong_way) {
+		bool by_sensor = c->wrong_detect_mode == WRONG_DETECT_SENSOR;
+		dbg_ev("WRONGDIR", "mode=%s,turns=%.1f", by_sensor ? "sensor" : "imu",
+		       (double)(by_sensor ? turns_sensor : turns));
 		if (c->wrong_maneuver_mode == WRONG_MANEUVER_BURST) {
 			maneuver_start_burst(c);
 		} else {
@@ -934,6 +964,8 @@ static bool is_start_cancelled(uint64_t generation)
 
 static void control_step(const struct car_settings *c, int64_t now)
 {
+	dbg_tick_begin();
+	blackbox_tick_begin();
 	check_battery_cutoff(c, now);
 
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
@@ -945,10 +977,12 @@ static void control_step(const struct car_settings *c, int64_t now)
 	bool recovering = recovery_pending;
 	int steer = manual_steer;
 	float speed = manual_speed;
+	bool cutoff = cutoff_active;
+	bool drv = drv_enabled;
 	k_mutex_unlock(&start_state_mutex);
 
 	if (generation != work_generation) {
-		mnv = MNV_NONE;
+		mnv_enter(MNV_NONE);
 		stuck_time = 0;
 		stall_time = 0;
 		turns = 0.0f;
@@ -960,7 +994,10 @@ static void control_step(const struct car_settings *c, int64_t now)
 			imu_reset_heading();
 		}
 	}
-	if (recovering || sensors_recovery_needed()) {
+	bool recover = recovering || sensors_recovery_needed();
+	enum dbg_mode mode = dbg_mode_classify(recover, monitor, running, drv_active, countdown);
+	dbg_mode(mode);
+	if (recover) {
 		(void)recover_sensors_while_stopped();
 	} else if (monitor) {
 		work_monitor();
@@ -979,6 +1016,12 @@ static void control_step(const struct car_settings *c, int64_t now)
 		/* Includes countdown: acquisition continues independently. */
 		send_idle_telemetry();
 	}
+	struct dbg_tick_info info = {
+		.mode = mode, .mnv_phase = mnv,
+		.turns = c->wrong_detect_mode == WRONG_DETECT_SENSOR ? turns_sensor : turns,
+		.cutoff = cutoff, .drv = drv};
+	dbg_tick(&info);
+	blackbox_tick(&info);
 }
 
 static void control_thread(void *p1, void *p2, void *p3)
@@ -991,25 +1034,24 @@ static void control_thread(void *p1, void *p2, void *p3)
 	settings_get_copy(&c);
 	LOG_INF("Control thread started (period=%d ms)", c.loop_ms);
 
+	/* This thread is the watchdog's only feeder (see failsafe.h). */
+	(void)failsafe_wdt_start();
 	int64_t next_loop = k_uptime_get();
 
 	while (1) {
-		wdt_feed_kick();
 #if DT_HAS_ALIAS(led0)
 		gpio_pin_toggle_dt(&heartbeat_led);
 #endif
 
-		int64_t now = k_uptime_get();
-		if (now < next_loop) {
-			k_msleep(next_loop - now);
-			now = k_uptime_get();
-		}
+		int64_t now = failsafe_sleep_until(next_loop);
+		fault_inject_control_tick(); /* $FI:HANG=control (bench only) */
 		settings_get_copy(&c);
 		next_loop = (next_loop + c.loop_ms > now)
 			    ? next_loop + c.loop_ms
 			    : now + c.loop_ms;
 
 		control_step(&c, now);
+		wdt_feed_from_control(); /* end of tick: the single feed point */
 	}
 }
 
@@ -1051,7 +1093,7 @@ bool control_request_start(void)
 	bool accepted = false;
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
 	if (start_state == CTRL_START_IDLE && !recovery_pending && !recovery_active &&
-	    !cutoff_active) {
+	    !cutoff_active && !test_guard_running()) {
 		neutralize_locked();
 		start_state = CTRL_START_COUNTDOWN;
 		start_cancel_requested = false;
@@ -1085,7 +1127,6 @@ void control_cmd_start(void)
 		if (is_start_cancelled(generation)) {
 			return;
 		}
-		wdt_feed_kick();
 		struct car_settings c;
 		settings_get_copy(&c);
 		k_msleep(c.loop_ms);
@@ -1112,7 +1153,8 @@ void control_cmd_start(void)
 void control_cmd_monitor(void)
 {
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = !recovery_pending && !recovery_active && !cutoff_active;
+	bool ok = !recovery_pending && !recovery_active && !cutoff_active &&
+		  !test_guard_running();
 	if (ok) {
 		neutralize_locked();
 		monitor_mode = true;
@@ -1134,19 +1176,43 @@ bool control_is_monitor(void)
 	return monitor;
 }
 
+/* No motion mode, countdown, manual enable or recovery. A latched battery
+ * cutoff counts as idle: actuators are already neutral. */
+bool control_is_idle(void)
+{
+	k_mutex_lock(&start_state_mutex, K_FOREVER);
+	bool idle = start_state == CTRL_START_IDLE && !monitor_mode && !drv_enabled &&
+		    !manual_mode && !recovery_pending && !recovery_active && !raw_hold;
+	k_mutex_unlock(&start_state_mutex);
+	return idle;
+}
+
 bool control_is_busy(void)
 {
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool busy = recovery_pending || recovery_active || cutoff_active;
+	bool busy = recovery_pending || recovery_active || cutoff_active ||
+		    test_guard_running();
 	k_mutex_unlock(&start_state_mutex);
 	return busy;
 }
 
-void control_cmd_stop(void)
+/* Atomic with every mode entry: those refuse while test_guard_running(). */
+bool control_try_begin_test(uint32_t epoch)
 {
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	neutralize_locked();
+	bool ok = start_state == CTRL_START_IDLE && !monitor_mode && !drv_enabled &&
+		  !manual_mode && !recovery_pending && !recovery_active && !cutoff_active &&
+		  !raw_hold && test_guard_begin(epoch);
 	k_mutex_unlock(&start_state_mutex);
+	return ok;
+}
+
+void control_cmd_stop(const char *src)
+{
+	k_mutex_lock(&start_state_mutex, K_FOREVER);
+	stop_locked(src);
+	k_mutex_unlock(&start_state_mutex);
+	dbg_ev("STOP", "src=%s", src);
 	display_notify_run_state(false);
 	buzzer_play(BUZZER_STOP);
 	wifi_cmd_send("$ACK\n");
@@ -1174,7 +1240,8 @@ bool control_set_manual(int steer, float speed)
 bool control_set_drv_enabled(bool enabled)
 {
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = !enabled || (!recovery_pending && !recovery_active && !cutoff_active);
+	bool ok = !enabled || (!recovery_pending && !recovery_active && !cutoff_active &&
+			       !test_guard_running());
 	if (ok) {
 		neutralize_locked();
 		drv_enabled = enabled;
@@ -1188,7 +1255,7 @@ bool control_request_recovery(void)
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
 	bool ok = !recovery_pending && !recovery_active;
 	if (ok) {
-		neutralize_locked();
+		stop_locked("recover");
 		recovery_pending = true;
 	}
 	k_mutex_unlock(&start_state_mutex);
@@ -1197,25 +1264,43 @@ bool control_request_recovery(void)
 	return ok;
 }
 
-/* Explicit bench commands survive ordinary idle, but respect safety inhibits. */
-bool control_bench_esc(int value)
+/* Raw bench output ($ESC/$SRV): idle only (a held raw output may be
+ * refreshed), respects safety inhibits, neutralized 500 ms after the last
+ * command by the manual timeout thread (UMB-10). */
+static bool bench_write(bool esc, int value)
 {
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
 	bool ok = !recovery_pending && !recovery_active && !cutoff_active &&
-		  start_state == CTRL_START_IDLE && !drv_enabled && !monitor_mode;
-	if (ok)
-		car_write_esc_us(value);
+		  start_state == CTRL_START_IDLE && !drv_enabled && !manual_mode &&
+		  !monitor_mode && !test_guard_running();
+	if (ok) {
+		if (esc)
+			car_write_esc_us(value);
+		else
+			car_write_servo_raw(value);
+		raw_hold = true;
+		last_raw_ms = k_uptime_get();
+		k_sem_give(&timeout_wake);
+	}
 	k_mutex_unlock(&start_state_mutex);
 	return ok;
 }
 
+bool control_bench_esc(int value)
+{
+	return bench_write(true, value);
+}
+
 bool control_bench_servo(int value)
 {
-	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = !recovery_pending && !recovery_active && !cutoff_active &&
-		  start_state == CTRL_START_IDLE && !drv_enabled && !monitor_mode;
-	if (ok)
-		car_write_servo_raw(value);
-	k_mutex_unlock(&start_state_mutex);
-	return ok;
+	return bench_write(false, value);
 }
+
+#ifdef CONFIG_APP_SERVO_CAL
+/* $SRVCAL: the caller validated 0..180 (mechanical range, not MNP..XNP);
+ * same idle gate and 500 ms hold as $SRV. */
+bool control_bench_servo_cal(int angle)
+{
+	return bench_write(false, angle);
+}
+#endif

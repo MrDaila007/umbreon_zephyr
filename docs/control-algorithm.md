@@ -36,7 +36,7 @@ period and its iteration-based calculations are unchanged. See
               ↓
 ┌─ Report ─────────────────────────┐
 │  Telemetry CSV over WiFi         │
-│  Watchdog feed                   │
+│  Black-box entry, watchdog feed  │
 └──────────────────────────────────┘
 ```
 

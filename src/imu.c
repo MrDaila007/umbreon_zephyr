@@ -7,6 +7,8 @@
 
 #include "imu.h"
 #include "settings.h"
+#include "debug_trace.h"
+#include "fault_inject.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
@@ -34,6 +36,7 @@ static float yaw_rate;
 static float heading;
 static int64_t prev_us;
 static bool previous_sample_valid;
+static bool sample_failing; /* last imu_update() fetch/read failed */
 /* Serialize driver fetch/channel pairs, integration state and calibration.
  * No caller holds the control mode mutex across these operations. */
 static K_MUTEX_DEFINE(imu_mutex);
@@ -60,105 +63,99 @@ void imu_init(void)
 }
 
 /* ─── Calibrate ───────────────────────────────────────────────────────────── */
-/* Port of Car::imu_calibrate() from luna_car.h:466-494 */
+/* Port of Car::imu_calibrate() from luna_car.h:466-494
+ *
+ * imu_mutex is held only around each fetch/read pair, never across the
+ * sleeps: the control thread's imu_update() keeps running (it is the sole
+ * watchdog feeder, UMB-3). The new bias is swapped in under the mutex at the
+ * end. Callers keep the car still (the menu only allows this while idle). */
+
+/* One serialized fetch + channel read. */
+static int cal_read(enum sensor_channel chan, struct sensor_value *val)
+{
+	k_mutex_lock(&imu_mutex, K_FOREVER);
+	int rc = mpu_ok ? sensor_sample_fetch(mpu_dev) : -ENODEV;
+	if (rc == 0) {
+		rc = sensor_channel_get(mpu_dev, chan, val);
+	}
+	k_mutex_unlock(&imu_mutex);
+	return rc;
+}
 
 void imu_calibrate(void)
 {
-	k_mutex_lock(&imu_mutex, K_FOREVER);
-	if (!mpu_ok) {
-		k_mutex_unlock(&imu_mutex);
+	if (!imu_is_ok()) {
 		return;
 	}
 
 	LOG_INF("IMU: calibrating gyro bias (~1s, keep still)...");
 
-	previous_sample_valid = false;
-
 	float sum = 0.0f;
 	int count = 0;
 
 	for (int i = 0; i < CAL_SAMPLES; i++) {
-		int rc = sensor_sample_fetch(mpu_dev);
-		if (rc != 0) {
-			k_msleep(CAL_DELAY_MS);
-			continue;
-		}
-
 		struct sensor_value val;
-		rc = sensor_channel_get(mpu_dev, SENSOR_CHAN_GYRO_Z, &val);
-		if (rc != 0) {
-			k_msleep(CAL_DELAY_MS);
-			continue;
+
+		if (cal_read(SENSOR_CHAN_GYRO_Z, &val) == 0) {
+			/* Zephyr returns gyro in rad/s as sensor_value.
+			 * Convert to °/s: val_rad * (180/π) */
+			float rad_s = sensor_value_to_float(&val);
+			sum += rad_s * (180.0f / (float)M_PI);
+			count++;
 		}
-
-		/* Zephyr returns gyro in rad/s as sensor_value.
-		 * Convert to °/s: val_rad * (180/π) */
-		float rad_s = sensor_value_to_float(&val);
-		float deg_s = rad_s * (180.0f / (float)M_PI);
-		sum += deg_s;
-		count++;
-
 		k_msleep(CAL_DELAY_MS);
 	}
 
+	k_mutex_lock(&imu_mutex, K_FOREVER);
 	if (count > 0) {
 		gyro_bias = sum / count;
 	}
-
-	LOG_INF("IMU: bias = %.3f deg/s (%d samples)", (double)gyro_bias, count);
-
+	previous_sample_valid = false;
+	float bias = gyro_bias;
 	k_mutex_unlock(&imu_mutex);
+
+	LOG_INF("IMU: bias = %.3f deg/s (%d samples)", (double)bias, count);
 }
 
 /* Measures average accel XYZ and stores to accel_bias[]. Currently informational
  * only — the bias is not applied in imu_update() since accel is not used in control. */
 void imu_calibrate_accel(void)
 {
-	k_mutex_lock(&imu_mutex, K_FOREVER);
-	if (!mpu_ok) {
-		k_mutex_unlock(&imu_mutex);
+	if (!imu_is_ok()) {
 		return;
 	}
 
 	LOG_INF("IMU: calibrating accel bias (~1s, keep still)...");
 
-	previous_sample_valid = false;
-
 	float sum[3] = {0};
 	int count = 0;
 
 	for (int i = 0; i < CAL_SAMPLES; i++) {
-		if (sensor_sample_fetch(mpu_dev) != 0) {
-			k_msleep(CAL_DELAY_MS);
-			continue;
-		}
 		struct sensor_value val[3];
-		if (sensor_channel_get(mpu_dev, SENSOR_CHAN_ACCEL_XYZ, val) != 0) {
-			k_msleep(CAL_DELAY_MS);
-			continue;
+
+		if (cal_read(SENSOR_CHAN_ACCEL_XYZ, val) == 0) {
+			sum[0] += sensor_value_to_float(&val[0]);
+			sum[1] += sensor_value_to_float(&val[1]);
+			sum[2] += sensor_value_to_float(&val[2]);
+			count++;
 		}
-		sum[0] += sensor_value_to_float(&val[0]);
-		sum[1] += sensor_value_to_float(&val[1]);
-		sum[2] += sensor_value_to_float(&val[2]);
-		count++;
 		k_msleep(CAL_DELAY_MS);
 	}
 
-	if (count > 0) {
-		accel_bias[0] = sum[0] / count;
-		accel_bias[1] = sum[1] / count;
-		accel_bias[2] = sum[2] / count;
-	} else {
+	if (count == 0) {
 		LOG_WRN("IMU: accel cal failed — no samples, bias unchanged");
-		k_mutex_unlock(&imu_mutex);
 		return;
 	}
 
-	LOG_INF("IMU: accel bias = (%.3f, %.3f, %.3f) m/s² (%d samples)",
-		(double)accel_bias[0], (double)accel_bias[1],
-		(double)accel_bias[2], count);
-
+	k_mutex_lock(&imu_mutex, K_FOREVER);
+	accel_bias[0] = sum[0] / count;
+	accel_bias[1] = sum[1] / count;
+	accel_bias[2] = sum[2] / count;
 	k_mutex_unlock(&imu_mutex);
+
+	LOG_INF("IMU: accel bias = (%.3f, %.3f, %.3f) m/s² (%d samples)",
+		(double)(sum[0] / count), (double)(sum[1] / count),
+		(double)(sum[2] / count), count);
 }
 
 float imu_get_gyro_bias(void)
@@ -182,6 +179,32 @@ void imu_get_accel_bias(float *x, float *y, float *z)
 /* ─── Update ──────────────────────────────────────────────────────────────── */
 /* Port of Car::imu_update() from luna_car.h:499-525 */
 
+/* Emit only ok<->failing transitions; called after imu_mutex is released. */
+static void report_sample_result(bool changed, int rc)
+{
+	if (!changed) {
+		return;
+	}
+	if (rc != 0) {
+		dbg_ev("IMU", "state=fail,rc=%d", rc);
+	} else {
+		dbg_ev("IMU", "state=ok");
+	}
+}
+
+/* Caller holds imu_mutex. Returns true when the ok/failing state changed. */
+static bool note_sample_result(int rc)
+{
+	bool failing = rc != 0;
+	bool changed = failing != sample_failing;
+
+	sample_failing = failing;
+	if (failing) {
+		previous_sample_valid = false;
+	}
+	return changed;
+}
+
 void imu_update(void)
 {
 	k_mutex_lock(&imu_mutex, K_FOREVER);
@@ -193,20 +216,24 @@ void imu_update(void)
 		return;
 	}
 
-	int rc = sensor_sample_fetch(mpu_dev);
+	/* $FI:IMU=fail: the fetch fails like a dead bus. */
+	int rc = fault_inject_imu_failed() ? -EIO : sensor_sample_fetch(mpu_dev);
 	if (rc != 0) {
-		previous_sample_valid = false;
+		bool changed = note_sample_result(rc);
 		k_mutex_unlock(&imu_mutex);
+		report_sample_result(changed, rc);
 		return;
 	}
 
 	struct sensor_value val;
 	rc = sensor_channel_get(mpu_dev, SENSOR_CHAN_GYRO_Z, &val);
 	if (rc != 0) {
-		previous_sample_valid = false;
+		bool changed = note_sample_result(rc);
 		k_mutex_unlock(&imu_mutex);
+		report_sample_result(changed, rc);
 		return;
 	}
+	bool changed = note_sample_result(0);
 
 	/* Convert rad/s → °/s, subtract bias */
 	float raw_rate = sensor_value_to_float(&val) * (180.0f / (float)M_PI) - gyro_bias;
@@ -237,6 +264,7 @@ void imu_update(void)
 	previous_sample_valid = true;
 
 	k_mutex_unlock(&imu_mutex);
+	report_sample_result(changed, 0);
 }
 
 /* ─── Accessors ───────────────────────────────────────────────────────────── */

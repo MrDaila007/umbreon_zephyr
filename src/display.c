@@ -275,7 +275,10 @@ static void process_calibration(void)
 			st.cal_phase_start_ms = k_uptime_get();
 		}
 	} else if (st.cal_phase == CAL_RUNNING) {
-		if (st.cal_type == 0) {
+		if (!control_is_idle()) {
+			/* Bias is only valid with the car still (UMB-3). */
+			snprintf(st.cal_result, sizeof(st.cal_result), "busy: stop car");
+		} else if (st.cal_type == 0) {
 			imu_calibrate();
 			float bias = imu_get_gyro_bias();
 			snprintf(st.cal_result, sizeof(st.cal_result),
@@ -578,7 +581,9 @@ static void display_thread_fn(void *p1, void *p2, void *p3)
 	wifi_log("DSP:ready,display=%d", display_ok ? 1 : 0);
 
 	while (1) {
-		bool running = car_is_running || test_is_active;
+		/* Tests keep the display awake so SCR_TEST_RUNNING click-to-stop
+		 * stays reachable (UMB-1); only RUN blanks it. */
+		bool running = car_is_running;
 		display_ok = display_hal_is_present();
 
 #if IS_ENABLED(CONFIG_APP_BOOTSCREEN)
@@ -630,7 +635,7 @@ static void display_thread_fn(void *p1, void *p2, void *p3)
 			uint8_t events = encoder_poll(&rot);
 
 			if (events & ENC_EVT_LONG_HOLD) {
-				control_cmd_stop();
+				control_cmd_stop("encoder");
 				wifi_log("ENC:long-hold -> STOP");
 			}
 			k_msleep(100); /* low-rate poll while car runs */

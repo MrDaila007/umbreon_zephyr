@@ -15,10 +15,14 @@
 #define BIT(n) (1U << (n))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
-#define CLAMP(v, l, h) MIN(MAX(v, l), h)
+/* Same semantics as Zephyr v4.4 sys/util.h (NaN -> high bound). */
+#define CLAMP(v, l, h) (((v) <= (l)) ? (l) : MIN(v, h))
 #define POPCOUNT(v) __builtin_popcount(v)
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define IS_ENABLED(x) (x)
 #define CONFIG_APP_RUN_PROFILING 0
+#define CONFIG_APP_DEBUG_EVENTS 1
+#define CONFIG_APP_DEBUG_TELEMETRY 1
 #define CONFIG_APP_CONTROL_STACK_SIZE 4096
 #define CONFIG_APP_CONTROL_PRIORITY 2
 #define CONFIG_APP_SENSOR_STACK_SIZE 2048
@@ -31,6 +35,12 @@
 #define CONFIG_APP_SENSOR_I2C_SCAN_DEFAULT_ADDR 1
 #define CONFIG_APP_SENSOR_I2C_SCAN_INTERVAL_MS 0
 #define CONFIG_APP_VL53_I2C_BITRATE 400000
+#define CONFIG_APP_WDT_TIMEOUT_MS 500
+#ifndef CONFIG_APP_BLACKBOX_ENTRIES
+#define CONFIG_APP_BLACKBOX_ENTRIES 100
+#endif
+/* Host RAM has no reset-surviving section; tests reset it explicitly. */
+#define __noinit
 #define K_FOREVER (-1LL)
 #define K_NO_WAIT 0
 #define K_MSEC(ms) (ms)
@@ -50,13 +60,17 @@ static inline int k_mutex_unlock(struct k_mutex *m)
 	return pthread_mutex_unlock(&m->native);
 }
 struct k_sem {
-	int count;
+	_Atomic int count; /* atomic: tests may give/take from two pthreads */
 };
 #define K_SEM_DEFINE(n, c, l) struct k_sem n = {c}
 /* Semaphores are deterministic clock boundaries in control tests. */
 static inline void k_sem_give(struct k_sem *s)
 {
-	s->count = 1;
+	atomic_store(&s->count, 1);
+}
+static inline void k_sem_reset(struct k_sem *s)
+{
+	atomic_store(&s->count, 0);
 }
 extern _Atomic int64_t fake_now_ms;
 extern _Atomic uint32_t fake_cycles;
@@ -64,10 +78,8 @@ extern void (*fake_sleep_hook)(int64_t);
 extern void (*fake_wait_hook)(int64_t);
 static inline int k_sem_take(struct k_sem *s, int64_t t)
 {
-	if (s->count) {
-		s->count = 0;
+	if (atomic_exchange(&s->count, 0))
 		return 0;
-	}
 	if (fake_wait_hook)
 		fake_wait_hook(t);
 	return -EAGAIN;
@@ -99,6 +111,10 @@ static inline void k_msleep(int64_t ms)
 	else
 		atomic_fetch_add(&fake_now_ms, ms);
 }
+static inline void k_busy_wait(uint32_t us)
+{
+	ARG_UNUSED(us);
+}
 struct k_thread {
 	int priority;
 	size_t stack;
@@ -122,9 +138,85 @@ static inline void k_thread_name_set(struct k_thread *t, const char *n)
 	ARG_UNUSED(t);
 	ARG_UNUSED(n);
 }
-struct k_msgq {
+typedef struct k_thread *k_tid_t;
+/* Thread identity seen by k_current_get(); tests switch it explicitly. */
+extern k_tid_t fake_current_thread;
+static inline k_tid_t k_current_get(void)
+{
+	return fake_current_thread;
+}
+/* Single-process host: a process-wide mutex stands in for irq locking. */
+struct k_spinlock {
 	int unused;
 };
+typedef int k_spinlock_key_t;
+extern pthread_mutex_t fake_spin_mutex;
+static inline k_spinlock_key_t k_spin_lock(struct k_spinlock *l)
+{
+	ARG_UNUSED(l);
+	pthread_mutex_lock(&fake_spin_mutex);
+	return 0;
+}
+static inline void k_spin_unlock(struct k_spinlock *l, k_spinlock_key_t k)
+{
+	ARG_UNUSED(l);
+	ARG_UNUSED(k);
+	pthread_mutex_unlock(&fake_spin_mutex);
+}
+/* Bounded FIFO with the k_msgq copy semantics; never blocks on the host
+ * (an empty get returns -ENOMSG, a full put -ENOMSG). */
+struct k_msgq {
+	size_t msg_size;
+	uint32_t max_msgs;
+	char *buffer;
+	uint32_t read, used;
+	pthread_mutex_t lock;
+};
+#define K_MSGQ_DEFINE(n, sz, max, align)                                                          \
+	static char n##_fake_buf[(sz) * (max)];                                                    \
+	struct k_msgq n = {(sz), (max), n##_fake_buf, 0, 0, PTHREAD_MUTEX_INITIALIZER}
+static inline int k_msgq_put(struct k_msgq *q, const void *data, int64_t t)
+{
+	ARG_UNUSED(t);
+	int rc = -ENOMSG;
+	pthread_mutex_lock(&q->lock);
+	if (q->used < q->max_msgs) {
+		uint32_t at = (q->read + q->used) % q->max_msgs;
+		memcpy(q->buffer + at * q->msg_size, data, q->msg_size);
+		q->used++;
+		rc = 0;
+	}
+	pthread_mutex_unlock(&q->lock);
+	return rc;
+}
+static inline int k_msgq_get(struct k_msgq *q, void *data, int64_t t)
+{
+	ARG_UNUSED(t);
+	int rc = -ENOMSG;
+	pthread_mutex_lock(&q->lock);
+	if (q->used) {
+		memcpy(data, q->buffer + q->read * q->msg_size, q->msg_size);
+		q->read = (q->read + 1) % q->max_msgs;
+		q->used--;
+		rc = 0;
+	}
+	pthread_mutex_unlock(&q->lock);
+	return rc;
+}
+static inline void k_msgq_purge(struct k_msgq *q)
+{
+	pthread_mutex_lock(&q->lock);
+	q->read = 0;
+	q->used = 0;
+	pthread_mutex_unlock(&q->lock);
+}
+static inline uint32_t k_msgq_num_used_get(struct k_msgq *q)
+{
+	pthread_mutex_lock(&q->lock);
+	uint32_t n = q->used;
+	pthread_mutex_unlock(&q->lock);
+	return n;
+}
 static inline void fake_log(const char *s, ...)
 {
 	ARG_UNUSED(s);
@@ -142,6 +234,8 @@ struct device {
 extern struct device fake_devices[8];
 #define DT_NODELABEL(n) FAKE_NODE_##n
 #define DT_ALIAS(n) n
+/* Host builds have no board aliases (led0 etc.). */
+#define DT_HAS_ALIAS(n) 0
 #define FAKE_NODE_vl53l0x_0 0
 #define FAKE_NODE_vl53l0x_1 1
 #define FAKE_NODE_vl53l0x_2 2
@@ -150,6 +244,7 @@ extern struct device fake_devices[8];
 #define FAKE_NODE_vl53l0x_5 5
 #define FAKE_NODE_mpu6050 6
 #define FAKE_NODE_i2c1 7
+#define FAKE_NODE_wdt0 7
 #define DEVICE_DT_GET(n) (&fake_devices[n])
 #define DEVICE_DT_GET_OR_NULL(n) DEVICE_DT_GET(n)
 static inline bool device_is_ready(const struct device *d)
@@ -238,6 +333,8 @@ typedef int32_t atomic_val_t;
 #define atomic_get(p) atomic_load(p)
 #define atomic_set(p, v) atomic_store(p, v)
 #define atomic_inc(p) atomic_fetch_add(p, 1)
+#define atomic_or(p, v) atomic_fetch_or(p, v)
+#define atomic_and(p, v) atomic_fetch_and(p, v)
 struct nvs_fs {
 	const struct device *flash_device;
 	uint32_t offset, sector_size, sector_count;

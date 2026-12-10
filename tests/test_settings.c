@@ -51,7 +51,7 @@ static void migration_cases(void)
 {
 	settings_reset();
 	nvs_ready = true;
-	CHECK(sizeof(struct nvs_settings) == 128); /* byte layout contract v13 */
+	CHECK(sizeof(struct nvs_settings) == 128); /* byte layout contract v13 == v14 */
 	CHECK(sizeof(struct nvs_settings_v12) == 112);
 	CHECK(sizeof(struct nvs_settings_v11) == 106);
 	CHECK(sizeof(struct nvs_settings_v10) == 92);
@@ -105,6 +105,83 @@ static void migration_cases(void)
 	stored[0] ^= 1;
 	CHECK(!settings_load());
 }
+/* UMB-8: servo limits 0..180 must survive $SAVE -> reboot -> load. */
+static void store_record(const void *rec, size_t n)
+{
+	memcpy(stored, rec, n);
+	stored_len = n;
+}
+static void servo_roundtrip_cases(void)
+{
+	static const int values[] = {0, 1, 127, 128, 179, 180};
+	char args[64];
+	nvs_ready = true;
+	for (size_t i = 0; i < ARRAY_SIZE(values); i++) {
+		int v = values[i];
+		settings_reset();
+		snprintf(args, sizeof(args), "MNP=%d,NTP=%d,XNP=%d", v, v, v);
+		CHECK(settings_apply(args));
+		CHECK(settings_save());
+		settings_reset();
+		CHECK(settings_load());
+		CHECK(cfg.min_point == v && cfg.neutral_point == v && cfg.max_point == v);
+	}
+	settings_reset();
+	CHECK(settings_apply("MNP=0,NTP=128,XNP=180"));
+	CHECK(settings_save());
+	settings_reset();
+	CHECK(settings_load());
+	CHECK(cfg.min_point == 0 && cfg.neutral_point == 128 && cfg.max_point == 180);
+	CHECK(((const struct nvs_settings *)stored)->version == SETTINGS_VERSION);
+}
+/* Records written by v10..v13 firmware hold the 0..180 values as raw int8
+ * bit patterns (150 -> 0x96); migration must recover the true value. */
+static void servo_migration_cases(void)
+{
+	const uint8_t raw135 = (uint8_t)(int8_t)-121, raw150 = (uint8_t)(int8_t)-106,
+		      raw180 = (uint8_t)(int8_t)-76;
+	nvs_ready = true;
+	settings_reset();
+	struct nvs_settings v13;
+	populate_nvs(&v13);
+	v13.version = 13;
+	memcpy(&v13.min_point, &raw135, 1);
+	memcpy(&v13.neutral_point, &raw150, 1);
+	memcpy(&v13.max_point, &raw180, 1);
+	v13.checksum = compute_checksum(&v13);
+	store_record(&v13, sizeof(v13));
+	settings_reset();
+	CHECK(settings_load());
+	CHECK(cfg.min_point == 135 && cfg.neutral_point == 150 && cfg.max_point == 180);
+	CHECK(settings_validate(&cfg));
+	struct nvs_settings_v12 v12 = {.magic = SETTINGS_MAGIC, .version = 12};
+	memcpy(&v12.min_point, &raw135, 1);
+	memcpy(&v12.neutral_point, &raw135, 1);
+	memcpy(&v12.max_point, &raw150, 1);
+	v12.checksum = compute_checksum_v12(&v12);
+	store_record(&v12, sizeof(v12));
+	settings_reset();
+	CHECK(settings_load());
+	CHECK(cfg.min_point == 135 && cfg.neutral_point == 135 && cfg.max_point == 150);
+	struct nvs_settings_v11 v11 = {.magic = SETTINGS_MAGIC, .version = 11};
+	memcpy(&v11.neutral_point, &raw150, 1);
+	memcpy(&v11.max_point, &raw180, 1);
+	v11.checksum = compute_checksum_v11(&v11);
+	store_record(&v11, sizeof(v11));
+	settings_reset();
+	CHECK(settings_load());
+	CHECK(cfg.min_point == 0 && cfg.neutral_point == 150 && cfg.max_point == 180);
+	struct nvs_settings_v10 v10 = {.magic = SETTINGS_MAGIC, .version = 10};
+	memcpy(&v10.min_point, &raw150, 1);
+	memcpy(&v10.neutral_point, &raw150, 1);
+	memcpy(&v10.max_point, &raw150, 1);
+	v10.checksum = compute_checksum_v10(&v10);
+	store_record(&v10, sizeof(v10));
+	settings_reset();
+	CHECK(settings_load());
+	CHECK(cfg.min_point == 150 && cfg.neutral_point == 150 && cfg.max_point == 150);
+	settings_reset();
+}
 static void *writer(void *arg)
 {
 	ARG_UNUSED(arg);
@@ -129,12 +206,15 @@ int main(void)
 	settings_menu_cases();
 	transaction_cases();
 	migration_cases();
+	servo_roundtrip_cases();
+	servo_migration_cases();
 	settings_reset();
 	pthread_t w, r;
 	pthread_create(&w, NULL, writer, NULL);
 	pthread_create(&r, NULL, reader, NULL);
 	pthread_join(w, NULL);
 	pthread_join(r, NULL);
-	puts("PASS production settings: parsing, rollback, boundaries, menu, NVS v10-13, "
+	puts("PASS production settings: parsing, rollback, boundaries, menu, NVS v10-14, "
+	     "servo limits 0..180 round-trip + int8 migration, "
 	     "concurrent snapshots");
 }

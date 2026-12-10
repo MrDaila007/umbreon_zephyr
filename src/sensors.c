@@ -10,6 +10,9 @@
 
 #include "sensors.h"
 #include "settings.h"
+#include "debug_trace.h"
+#include "failsafe.h"
+#include "fault_inject.h"
 #include <string.h>
 
 #include <zephyr/kernel.h>
@@ -63,13 +66,13 @@ static const uint8_t vl53_i2c_addrs[SENSOR_COUNT] = {
 /* ─── Device handles ──────────────────────────────────────────────────────── */
 static const struct device *vl53_devs[SENSOR_COUNT];
 static bool vl53_valid[SENSOR_COUNT];
+static bool vl53_reported[SENSOR_COUNT]; /* last online state sent as $EV */
 static int64_t vl53_last_ok_ms[SENSOR_COUNT];
 static int64_t vl53_last_restart_ms[SENSOR_COUNT];
 static int64_t vl53_oor_since_ms[SENSOR_COUNT];
 static uint16_t vl53_restarts[SENSOR_COUNT];
 static uint8_t vl53_error_count[SENSOR_COUNT];
 
-extern void wdt_feed_kick(void);
 
 static void configure_i2c1_speed(const struct device *i2c1)
 {
@@ -97,12 +100,17 @@ static void configure_i2c1_speed(const struct device *i2c1)
 #define VL53_DEV(idx, label) \
 	vl53_devs[idx] = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(label))
 
+/* Caller holds operation_mutex; emits per-sensor online transitions only. */
 static void recalc_online_count(void)
 {
 	online_count = 0;
 	for (int i = 0; i < SENSOR_COUNT; i++) {
 		if (vl53_valid[i]) {
 			online_count++;
+		}
+		if (vl53_valid[i] != vl53_reported[i]) {
+			vl53_reported[i] = vl53_valid[i];
+			dbg_ev(vl53_valid[i] ? "SNS_ON" : "SNS_OFF", "idx=%d", i);
 		}
 	}
 }
@@ -150,10 +158,12 @@ static bool restart_one(int i, const char *reason, bool force)
 	LOG_WRN("VL53L0X[%d] restarting (%s)", i, reason);
 
 	struct sensor_value val = { 0 };
-	int rc = sensor_attr_set(vl53_devs[i], SENSOR_CHAN_DISTANCE,
+	/* $FI:TOF=i,off: a dead device also fails its restart. */
+	int rc = fault_inject_tof_dead(i) ? -EIO :
+		 sensor_attr_set(vl53_devs[i], SENSOR_CHAN_DISTANCE,
 				 (enum sensor_attribute)SENSOR_ATTR_VL53L0X_RESTART,
 				 &val);
-	wdt_feed_kick();
+	wdt_feed_from_control(); /* interim, see recover_all_locked() */
 	if (rc == 0) {
 		rc = configure_continuous(i);
 	}
@@ -240,7 +250,6 @@ void sensors_init(void)
 		/* First fetch triggers lazy init: XSHUT release, address reconfig,
 		 * DataInit, StaticInit, calibration (~50 ms per sensor). */
 		int rc = sensor_sample_fetch(vl53_devs[i]);
-		wdt_feed_kick();
 		if (rc != 0) {
 			LOG_WRN("VL53L0X[%d] init fetch failed: %d", i, rc);
 			vl53_valid[i] = false;
@@ -259,6 +268,7 @@ void sensors_init(void)
 	}
 
 	LOG_INF("VL53L0X: %d/%d continuous mode", cont_count, online_count);
+	memcpy(vl53_reported, vl53_valid, sizeof(vl53_reported)); /* boot baseline */
 #else
 	online_count = 0;
 	for (int i = 0; i < SENSOR_COUNT; i++) {
@@ -391,7 +401,8 @@ static void poll_one(int i)
 	}
 
 	sample->attempts++;
-	int rc = sensor_sample_fetch(vl53_devs[i]);
+	/* $FI:TOF=i,off: no fresh sample, as from an unresponsive device. */
+	int rc = fault_inject_tof_dead(i) ? -EIO : sensor_sample_fetch(vl53_devs[i]);
 	if (rc != 0) {
 		record_sample_failure(i, rc);
 		return; /* -EAGAIN (no new data) or error: keep previous value */
@@ -500,6 +511,12 @@ bool sensors_recovery_needed(void)
 	return requested;
 }
 
+/* Runs on the control thread for 1-2 s (6 restarts + settle passes, up to 3
+ * attempts). Interim until UMB-5 moves recovery off the control thread: feed
+ * the watchdog between steps. wdt_feed_from_control() refuses any other
+ * thread, so this cannot hide a hang elsewhere. Each single step (one sensor
+ * restart, one 40 ms settle pass) must stay well below
+ * CONFIG_APP_WDT_TIMEOUT_MS. */
 static bool recover_all_locked(void)
 {
 #if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
@@ -519,7 +536,7 @@ static bool recover_all_locked(void)
 			if (!restart_one(i, "array_recovery", true)) {
 				ok = false;
 			}
-			wdt_feed_kick();
+			wdt_feed_from_control();
 		}
 
 		for (int pass = 0; pass < 3; pass++) {
@@ -527,7 +544,7 @@ static bool recover_all_locked(void)
 			for (int i = 0; i < SENSOR_COUNT; i++) {
 				poll_one(i);
 			}
-			wdt_feed_kick();
+			wdt_feed_from_control();
 		}
 
 		recalc_online_count();
@@ -535,7 +552,7 @@ static bool recover_all_locked(void)
 			return true;
 		}
 
-		wdt_feed_kick();
+		wdt_feed_from_control();
 		k_msleep(100);
 	}
 

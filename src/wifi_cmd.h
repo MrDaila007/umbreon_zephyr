@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* ─── UART command protocol ──────────────────────────────────────────────── */
 
@@ -11,6 +12,9 @@ void wifi_cmd_send(const char *str);
 
 /* Printf-style send over UART1. UART0 mirroring is build-time optional. */
 void wifi_cmd_printf(const char *fmt, ...);
+
+/* Messages dropped whole because TX ring + overflow had no room (wraps). */
+uint32_t wifi_cmd_tx_drops(void);
 
 /* Log a message via WiFi with $L: prefix (thread-safe).
  * Use for debug output that should be visible over WiFi.

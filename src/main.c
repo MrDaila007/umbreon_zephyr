@@ -8,7 +8,6 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/drivers/hwinfo.h>
 
 #if defined(CONFIG_USB_DEVICE_STACK)
 #include <zephyr/usb/usb_device.h>
@@ -28,51 +27,24 @@
 #include "encoder.h"
 #include "display.h"
 #include "version.h"
+#include "failsafe.h"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
 
 /* ─── Watchdog ──────────────────────────────────────────────────────────────── */
-#include <zephyr/drivers/watchdog.h>
+/* Single-feeder rule (UMB-3, see failsafe.h): the hardware watchdog is started
+ * by the control thread when it begins ticking (control_init() below) and is
+ * fed only at the end of each control tick. Boot steps before that (sensor
+ * probing, IMU calibration, first-boot ESC calibration, ESC arming delay) run
+ * without a watchdog; outputs stay at the neutral pulses car_init() set. */
 
-static const struct device *wdt_dev;
-static int wdt_channel_id;
-
-static void wdt_init(void)
-{
-	wdt_dev = DEVICE_DT_GET(DT_NODELABEL(wdt0));
-	if (!device_is_ready(wdt_dev)) {
-		LOG_WRN("Watchdog not available");
-		wdt_dev = NULL;
-		return;
-	}
-
-	struct wdt_timeout_cfg wdt_cfg = {
-		.window.min = 0,
-		.window.max = 8000,  /* 8 second timeout */
-		.callback = NULL,
-		.flags = WDT_FLAG_RESET_SOC,
-	};
-
-	wdt_channel_id = wdt_install_timeout(wdt_dev, &wdt_cfg);
-	if (wdt_channel_id < 0) {
-		LOG_ERR("Watchdog install failed: %d", wdt_channel_id);
-		wdt_dev = NULL;
-		return;
-	}
-
-	int err = wdt_setup(wdt_dev, WDT_OPT_PAUSE_HALTED_BY_DBG);
-	if (err) {
-		LOG_ERR("Watchdog setup failed: %d", err);
-		wdt_dev = NULL;
-	}
-}
-
-void wdt_feed_kick(void)
-{
-	if (wdt_dev) {
-		wdt_feed(wdt_dev, wdt_channel_id);
-	}
-}
+/* Legacy $BOOT RST= tokens (kept for existing log parsers). */
+static const char *const legacy_rst[FS_RESET_COUNT] = {
+	[FS_RESET_OTHER] = "UNK",    [FS_RESET_POR] = "POR",
+	[FS_RESET_PIN] = "PIN",      [FS_RESET_SOFTWARE] = "SW",
+	[FS_RESET_WATCHDOG] = "WDT", [FS_RESET_BROWNOUT] = "BROWNOUT",
+	[FS_RESET_DEBUG] = "UNK",
+};
 
 /* ─── LED blink for startup indication ──────────────────────────────────────── */
 /* Pico 2 has led0 on GP25. Pico 2W's LED is on the CYW43439, which this
@@ -135,26 +107,21 @@ int main(void)
 	printk("  Umbreon Zephyr v%s\n", FW_VERSION_FULL);
 	printk("==============================\n");
 
-	/* Read reset reason early; report it after WiFi is up */
-	uint32_t reset_cause = 0;
-	hwinfo_get_reset_cause(&reset_cause);
-	hwinfo_clear_reset_cause();
+	/* Reset cause + black-box validation before anything appends to it;
+	 * reported after WiFi is up. Nothing auto-starts after any reset:
+	 * RUN is only entered via $START or the menu. */
+	failsafe_boot();
 
 	/* Load saved settings (falls back to compile-time defaults) */
 	settings_init();
 	settings_load();
-
-	/* Start watchdog early to protect init sequence */
-	wdt_init();
 
 	/* Initialize hardware subsystems */
 	car_init();
 	taho_init();
 	sensors_init();      /* ~500 ms I2C probing */
 	imu_init();
-	wdt_feed_kick();
 	imu_calibrate();     /* ~1 sec */
-	wdt_feed_kick();
 	battery_init();
 	buzzer_init();
 	wifi_cmd_init();
@@ -164,29 +131,26 @@ int main(void)
 	/* Send boot status via WiFi */
 	k_msleep(200); /* Let ESP boot */
 
-	const char *reset_str = "UNK";
-	if (reset_cause & RESET_WATCHDOG) reset_str = "WDT";
-	else if (reset_cause & RESET_BROWNOUT) reset_str = "BROWNOUT";
-	else if (reset_cause & RESET_SOFTWARE) reset_str = "SW";
-	else if (reset_cause & RESET_PIN)      reset_str = "PIN";
-	else if (reset_cause & RESET_POR)      reset_str = "POR";
+	enum fs_reset_cause cause = failsafe_reset_cause();
 
 	wifi_cmd_printf("$BOOT:SNS=%d,FW=%s,RST=%s,SUBJ=%s\n",
-			sensors_online_count(), FW_VERSION_FULL, reset_str,
+			sensors_online_count(), FW_VERSION_FULL, legacy_rst[cause],
 			FW_COMMIT_SUBJECT);
+	/* Sent directly (not dbg_ev) so race builds report it too. */
+	wifi_cmd_printf("$EV:%lld,BOOT,cause=%s,prev_fault=%d\n", k_uptime_get(),
+			failsafe_reset_cause_name(cause), failsafe_prev_fault() ? 1 : 0);
 
 	/* ESC calibration on first boot */
 	struct car_settings cfg;
 	settings_get_copy(&cfg);
-	wdt_feed_kick();
 	if (!cfg.calibrated) {
-		car_run_calibration(); /* feeds wdt internally */
+		car_run_calibration(); /* ~7 s, before the watchdog starts */
 	} else {
 		/* Allow ESC to arm and sensors to start */
 		k_msleep(3700);
 	}
 
-	/* Start control thread */
+	/* Start control thread (it starts and solely feeds the watchdog) */
 	control_init();
 
 	/* Signal startup complete */

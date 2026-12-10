@@ -1,7 +1,50 @@
+#define CONFIG_APP_FAULT_INJECTION 1
 #include <fake_zephyr.h>
 #include <sched.h>
 #include <setjmp.h>
+#include <stdarg.h>
 #include "../src/sensors.c"
+#include "../src/debug_trace.c"
+#include "../src/fault_inject.c"
+/* Captures $EV lines from the real debug trace module. */
+static char tx_log[4096];
+static size_t tx_len;
+static void clear_log(void)
+{
+	tx_len = 0;
+	tx_log[0] = '\0';
+}
+void wifi_cmd_send(const char *s)
+{
+	size_t n = strlen(s);
+	assert(tx_len + n < sizeof(tx_log));
+	memcpy(tx_log + tx_len, s, n + 1);
+	tx_len += n;
+}
+void wifi_cmd_printf(const char *fmt, ...)
+{
+	char buf[256];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	wifi_cmd_send(buf);
+}
+bool control_is_idle(void)
+{
+	return true;
+}
+bool tests_is_active(void)
+{
+	return false;
+}
+static int count_of(const char *needle)
+{
+	int n = 0;
+	for (const char *p = strstr(tx_log, needle); p; p = strstr(p + 1, needle))
+		n++;
+	return n;
+}
 static _Atomic int driver_calls, last_fetch = -1;
 static _Atomic bool hold_recovery, in_recovery, release_recovery;
 static int fetch_result[6], channel_result[6], status_result[6];
@@ -95,7 +138,10 @@ int i2c_write_read(const struct device *d, uint16_t a, const void *tx, size_t n,
 	leave();
 	return 0;
 }
-void wdt_feed_kick(void) {}
+bool wdt_feed_from_control(void)
+{
+	return true;
+}
 static void *poller(void *unused)
 {
 	ARG_UNUSED(unused);
@@ -153,6 +199,40 @@ static void *scanner(void *unused)
 	for (int i = 0; i < 100; i++)
 		assert(sensors_i2c_scan_mask() == 0x7f);
 	return NULL;
+}
+/* UMB-26 $FI:TOF: the injected sensor looks dead to the production read
+ * and restart paths, so the existing error/recovery/offline logic reacts. */
+static void fault_inject_tof_case(void)
+{
+	fake_now_ms = 100000;
+	assert(sensors_recover_all() && sensors_online_count() == 6);
+	clear_log();
+	fault_inject_cmd(":TOF=2,off");
+	assert(strstr(tx_log, "$ACK\n") && strstr(tx_log, ",FI,tof2=off\n"));
+	struct sensors_snapshot before, after;
+	sensors_get_snapshot(&before);
+	for (int i = 0; i < 8; i++) {
+		fake_now_ms += 10;
+		acquire_once();
+	}
+	sensors_get_snapshot(&after);
+	assert(after.sample[2].errors == before.sample[2].errors + 8);
+	assert(after.sample[2].sequence == before.sample[2].sequence);
+	assert(after.sample[1].sequence == before.sample[1].sequence + 8);
+	assert(after.recovery && sensors_recovery_needed());
+	/* Restart fails like a dead device: offline, sentinel distance. */
+	clear_log();
+	assert(!sensors_recover_all());
+	assert(sensors_online_count() == 5 && count_of(",SNS_OFF,idx=2\n") == 1);
+	int d[SENSOR_COUNT];
+	sensors_get_distances(d);
+	assert(d[2] == 9999 && d[1] == 200);
+	assert(sensors_recovery_needed());
+	/* Clearing the injection lets the ordinary recovery bring it back. */
+	clear_log();
+	fault_inject_cmd(":CLR");
+	assert(sensors_recover_all() && sensors_online_count() == 6);
+	assert(count_of(",SNS_ON,idx=2\n") == 1);
 }
 static void worker_sleep(int64_t ms)
 {
@@ -227,6 +307,22 @@ static void test_acquisition(void)
 	assert(sensors_online_count() == 0);
 	/* Even before the worker runs, a physical array init failure is visible. */
 	assert(sensors_recovery_needed());
+	/* Per-sensor online transitions: once per change, none when unchanged. */
+	profile_result = 0;
+	clear_log();
+	assert(sensors_recover_all());
+	for (int i = 0; i < SENSOR_COUNT; i++) {
+		char want[32];
+		snprintf(want, sizeof(want), ",SNS_ON,idx=%d\n", i);
+		assert(count_of(want) == 1);
+	}
+	assert(count_of("SNS_OFF") == 0);
+	clear_log();
+	assert(sensors_recover_all() && tx_len == 0);
+	profile_result = -EIO;
+	assert(!sensors_recover_all()); /* three attempts, one event per sensor */
+	assert(count_of(",SNS_OFF,idx=0\n") == 1 && count_of(",SNS_OFF,") == SENSOR_COUNT);
+	assert(count_of("SNS_ON") == 0);
 	profile_result = 0;
 	sensors_init();
 	modes = mode_sets;
@@ -283,6 +379,7 @@ int main(void)
 	pthread_join(d, NULL);
 	pthread_join(e, NULL);
 	assert(old[0] == 42 && sensors_restart_count() == 120);
+	fault_inject_tof_case();
 	puts("PASS production sensors: periodic worker, readiness/quality/age, timing/wrap, "
-	     "profile failures, serialized recovery/scan, concurrent snapshots");
+	     "profile failures, serialized recovery/scan, concurrent snapshots, $FI:TOF dead sensor");
 }

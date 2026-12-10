@@ -26,6 +26,11 @@ static const struct pwm_dt_spec servo_pwm = PWM_DT_SPEC_GET(DT_NODELABEL(servo))
 static const struct pwm_dt_spec esc_pwm   = PWM_DT_SPEC_GET(DT_NODELABEL(esc));
 static volatile int esc_last_us = NEUTRAL_SPEED;
 static volatile int steer_last_cmd;
+static volatile int steer_req_cmd; /* before servo_reverse, for telemetry */
+/* Fail-safe neutral (car_failsafe_neutral): PWM rate cached at init and the
+ * servo neutral pulse refreshed by every car_write_steer(). */
+static uint64_t pwm_cycles_per_sec;
+static volatile int servo_neutral_us = 1500;
 
 /* ─── PID state ───────────────────────────────────────────────────────────── */
 static float target_speed;
@@ -38,6 +43,10 @@ static int64_t pid_prev_ms;
 /* Start boost: edge on forward command from rest */
 static int64_t kick_until_ms;
 static float kick_prev_pid_ref;
+/* Last PID tick term contributions (ESC us), telemetry only */
+static float pid_p_term;
+static float pid_i_term;
+static float pid_d_term;
 
 /* ─── Helpers ─────────────────────────────────────────────────────────────── */
 
@@ -68,6 +77,9 @@ void car_init(void)
 	}
 	if (!pwm_is_ready_dt(&esc_pwm)) {
 		LOG_ERR("ESC PWM not ready");
+	} else if (pwm_get_cycles_per_sec(esc_pwm.dev, esc_pwm.channel,
+					  &pwm_cycles_per_sec) != 0) {
+		pwm_cycles_per_sec = 0;
 	}
 
 	/* Neutral position */
@@ -85,6 +97,7 @@ void car_write_steer(int s)
 	struct car_settings c;
 	settings_get_copy(&c);
 
+	steer_req_cmd = CLAMP(s, -1000, 1000);
 	if (c.servo_reverse) {
 		s = -s;
 	}
@@ -100,7 +113,33 @@ void car_write_steer(int s)
 
 	/* Convert angle (0–180°) to pulse width (700–2300 µs) */
 	int pulse_us = 700 + angle * 1600 / 180;
+	servo_neutral_us = 700 + c.neutral_point * 1600 / 180;
 	servo_set_us(pulse_us);
+}
+
+/* Fatal-error context (interrupts locked, kernel state untrusted): ESC to
+ * neutral first, then servo to neutral. Uses pwm_set_cycles() with cycle
+ * counts from the rate cached at car_init(): the RP2350 driver's set_cycles
+ * only writes PWM slice registers (no locks, no kernel calls), whereas the
+ * nanosecond pwm_set_pulse_dt() path also queries the clock-control driver.
+ * Servo and ESC share PWM slice 5, so one rate serves both. */
+static void failsafe_pulse(const struct pwm_dt_spec *spec, uint64_t cps, int us)
+{
+	uint32_t period = (uint32_t)((uint64_t)spec->period * cps / NSEC_PER_SEC);
+	uint32_t pulse = (uint32_t)((uint64_t)us * cps / USEC_PER_SEC);
+
+	(void)pwm_set_cycles(spec->dev, spec->channel, period, pulse, spec->flags);
+}
+
+void car_failsafe_neutral(void)
+{
+	uint64_t cps = pwm_cycles_per_sec;
+
+	if (cps == 0) {
+		return; /* car_init() not reached: PWM outputs never driven */
+	}
+	failsafe_pulse(&esc_pwm, cps, NEUTRAL_SPEED);
+	failsafe_pulse(&servo_pwm, cps, servo_neutral_us);
 }
 
 void car_write_servo_raw(int angle)
@@ -163,6 +202,21 @@ void car_pid_reset(void)
 	pid_ref_applied = 0;
 	kick_until_ms = 0;
 	kick_prev_pid_ref = 0;
+	pid_p_term = 0;
+	pid_i_term = 0;
+	pid_d_term = 0;
+}
+
+void car_pid_get_debug(struct car_pid_debug *out)
+{
+	out->target = target_speed;
+	out->ref_applied = pid_ref_applied;
+	out->filtered = pid_filtered;
+	out->p = pid_p_term;
+	out->i = pid_i_term;
+	out->d = pid_d_term;
+	out->esc_us = esc_last_us;
+	out->steer = steer_req_cmd;
 }
 
 void car_pid_control(void)
@@ -237,7 +291,10 @@ void car_pid_control(void)
 
 	/* Feedforward: jump past motor dead zone (follows slewed setpoint) */
 	float ff = (pid_ref_applied > 0.01f) ? (float)(c.min_speed - NEUTRAL_SPEED) : 0;
-	float output = ff + c.pid_kp * error + c.pid_ki * pid_integral + c.pid_kd * deriv;
+	pid_p_term = c.pid_kp * error;
+	pid_i_term = c.pid_ki * pid_integral;
+	pid_d_term = c.pid_kd * deriv;
+	float output = ff + pid_p_term + pid_i_term + pid_d_term;
 
 	float kick_us = 0.0f;
 	int corner_kick_us = 0;
@@ -268,28 +325,27 @@ void car_pid_control(void)
 /* ─── ESC Calibration ─────────────────────────────────────────────────────── */
 /* Port of run_calibration() from Umbreon_roborace.ino:1030-1057 */
 
+/* Runs on the main thread at first boot, before the control thread and the
+ * watchdog start. It never feeds the watchdog. $TEST:cal runs the same
+ * sequence through the cancellable test guard (tests.c). */
 void car_run_calibration(void)
 {
-	extern void wdt_feed_kick(void);
 	extern void wifi_cmd_send(const char *str);
 
 	LOG_INF("ESC calibration: max signal");
 	wifi_cmd_send("$T:CAL,phase=esc_max\n");
 	esc_set_us(2000);
 	k_msleep(3000);
-	wdt_feed_kick();
 
 	LOG_INF("ESC calibration: min signal");
 	wifi_cmd_send("$T:CAL,phase=esc_min\n");
 	esc_set_us(1000);
 	k_msleep(3000);
-	wdt_feed_kick();
 
 	LOG_INF("ESC calibration: neutral");
 	wifi_cmd_send("$T:CAL,phase=esc_neutral\n");
 	esc_set_us(NEUTRAL_SPEED);
 	k_msleep(1000);
-	wdt_feed_kick();
 
 	settings_apply("CAL=1");
 	settings_save();

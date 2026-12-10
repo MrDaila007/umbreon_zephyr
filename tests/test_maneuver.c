@@ -1,7 +1,11 @@
 /* Actual control translation unit. Clock/PWM/sensor/transport are faked. */
+#define CONFIG_APP_BLACKBOX 1
 #include <fake_zephyr.h>
 #include <setjmp.h>
 #include "../src/control.c"
+#include "../src/debug_trace.c"
+#include "../src/test_guard.c"
+#include <stdarg.h>
 static struct car_settings config;
 static int esc, steer_out, pid_calls, polls, recoveries;
 static float target, measured, voltage = 8.0f;
@@ -100,13 +104,55 @@ float battery_get_voltage(void)
 {
 	return voltage;
 }
+/* Bounded capture of every transmitted line (events, telemetry, ACKs). */
+static char tx_log[16384];
+static size_t tx_len;
+static void clear_log(void)
+{
+	tx_len = 0;
+	tx_log[0] = '\0';
+}
 void wifi_cmd_send(const char *s)
 {
-	ARG_UNUSED(s);
+	size_t n = strlen(s);
+	if (tx_len + n >= sizeof(tx_log))
+		clear_log();
+	memcpy(tx_log + tx_len, s, n + 1);
+	tx_len += n;
 }
-void wifi_cmd_printf(const char *s, ...)
+void wifi_cmd_printf(const char *fmt, ...)
 {
-	ARG_UNUSED(s);
+	char buf[384];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	wifi_cmd_send(buf);
+}
+uint32_t wifi_cmd_tx_drops(void)
+{
+	return 0;
+}
+float taho_peek_speed(void)
+{
+	return measured;
+}
+float taho_peek_control_speed(void)
+{
+	return measured;
+}
+float taho_peek_instant_speed(void)
+{
+	return measured;
+}
+void car_pid_get_debug(struct car_pid_debug *out)
+{
+	*out = (struct car_pid_debug){.target = target, .esc_us = esc, .steer = steer_out};
+}
+void sensors_get_snapshot(struct sensors_snapshot *out)
+{
+	memset(out, 0, sizeof(*out));
+	out->online = 6;
 }
 void display_notify_run_state(bool v)
 {
@@ -116,10 +162,41 @@ void buzzer_play(enum buzzer_event e)
 {
 	ARG_UNUSED(e);
 }
-void wdt_feed_kick(void) {}
+/* Fail-safe and black-box boundaries: observe the control-thread hooks. */
+static int bbox_begins, bbox_ticks;
+static struct dbg_tick_info bbox_last;
+int failsafe_wdt_start(void)
+{
+	return 0;
+}
+bool wdt_feed_from_control(void)
+{
+	return true;
+}
+int64_t failsafe_sleep_until(int64_t deadline_ms)
+{
+	ARG_UNUSED(deadline_ms);
+	return k_uptime_get();
+}
+void blackbox_tick_begin(void)
+{
+	bbox_begins++;
+}
+void blackbox_tick(const struct dbg_tick_info *info)
+{
+	assert(bbox_begins == bbox_ticks + 1);
+	bbox_ticks++;
+	bbox_last = *info;
+}
+/* Queue owned by async_cmd.c (covered by test_tests_guard). */
+static int purges;
+void async_cmd_purge(void)
+{
+	purges++;
+}
 static void reset(void)
 {
-	control_cmd_stop();
+	control_cmd_stop("test");
 	settings_defaults(&config);
 	cutoff_active = false;
 	recovery_active = false;
@@ -146,7 +223,7 @@ static void arm(void)
 static void stop_during_poll(void)
 {
 	poll_hook = NULL;
-	control_cmd_stop();
+	control_cmd_stop("test");
 }
 static void refresh_during_poll(void)
 {
@@ -162,8 +239,10 @@ static void drive_and_timeout(void)
 	assert(manual_timeout_check() == 1);
 	assert(esc > 0);
 	fake_now_ms = 600;
+	int purged = purges;
 	assert(manual_timeout_check() == -1);
 	assert(esc == 0 && steer_out == 0 && !drv_enabled && !manual_mode);
+	assert(purges == purged + 1); /* a stop source drops queued async work */
 	assert(!control_set_manual(0, 1));
 	assert(control_request_start());
 	assert(!monitor_mode);
@@ -199,7 +278,7 @@ static void stale_work_cases(void)
 	reset();
 	arm();
 	uint64_t old = work_generation;
-	control_cmd_stop();
+	control_cmd_stop("test");
 	assert(control_set_drv_enabled(true));
 	assert(control_set_manual(0, 1));
 	work_generation = old;
@@ -358,17 +437,120 @@ static void maneuver_exit_cases(void)
 	maneuver_start_long(&config);
 	maneuver_tick(&config);
 	assert(mnv == MNV_LONG_BRAKE);
-	control_cmd_stop();
+	control_cmd_stop("test");
 	fake_now_ms = mnv_deadline;
 	maneuver_tick(&config);
 	assert(esc == 0);
 	control_step(&config, k_uptime_get());
 	assert(mnv == MNV_NONE);
 }
+/* Returns the position of needle in the log at/after from, or NULL. */
+static const char *expect_after(const char *from, const char *needle)
+{
+	const char *at = strstr(from, needle);
+	if (!at) {
+		fprintf(stderr, "missing '%s' in log:\n%s\n", needle, from);
+		assert(0);
+	}
+	return at + strlen(needle);
+}
+/* Like expect_after, and the matched text must sit on a "$EV:" line. */
+static const char *expect_event(const char *from, const char *body)
+{
+	const char *end = expect_after(from, body);
+	const char *line = end - strlen(body);
+	while (line > tx_log && line[-1] != '\n')
+		line--;
+	assert(strncmp(line, "$EV:", 4) == 0);
+	return end;
+}
+/* UMB-25: one black-box entry per control tick, in every mode. */
+static void blackbox_hook_cases(void)
+{
+	reset();
+	bbox_begins = bbox_ticks = 0;
+	control_step(&config, k_uptime_get());
+	assert(bbox_ticks == 1 && bbox_last.mode == DBG_MODE_IDLE);
+	assert(!bbox_last.cutoff && !bbox_last.drv);
+	arm();
+	assert(bbox_ticks == 2 && bbox_last.mode == DBG_MODE_MANUAL && bbox_last.drv);
+	reset();
+	needs_recovery = true;
+	control_step(&config, k_uptime_get());
+	assert(bbox_ticks == 3 && bbox_last.mode == DBG_MODE_RECOVERY);
+	reset();
+	config.bat_enabled = true;
+	voltage = 5.0f; /* below bat_low for longer than 10 s */
+	bat_low_since = 0;
+	fake_now_ms = 20000;
+	control_step(&config, k_uptime_get());
+	assert(bbox_ticks == 4 && bbox_last.cutoff && cutoff_active);
+	assert(control_is_idle()); /* cutoff: actuators neutral, still idle */
+	config.bat_enabled = false;
+	voltage = 8.0f;
+	cutoff_active = false;
+	/* Idle predicate used by $SAVE/$BBOX gating. */
+	reset();
+	assert(control_is_idle());
+	assert(control_set_drv_enabled(true) && !control_is_idle());
+	control_cmd_stop("test");
+	control_cmd_monitor();
+	assert(control_is_monitor() && !control_is_idle());
+	control_cmd_stop("test");
+	assert(control_request_start() && !control_is_idle());
+	control_cmd_stop("test");
+	assert(control_is_idle());
+	assert(control_request_recovery() && !control_is_idle());
+	recovery_pending = false;
+	assert(control_is_idle());
+}
+static void debug_event_cases(void)
+{
+	reset();
+	config.stuck_thresh = 2;
+	config.stall_thresh = 0;
+	config.wrong_detect_mode = WRONG_DETECT_IMU;
+	assert(control_request_start());
+	start_state = CTRL_START_RUNNING;
+	clear_log();
+	range[IDX_FRONT_LEFT] = 50;
+	for (int i = 0; i < 4 && mnv == MNV_NONE; i++)
+		control_step(&config, k_uptime_get());
+	assert(mnv == MNV_BACK_WAIT_STOP);
+	control_step(&config, k_uptime_get()); /* stopped: brake phase */
+	assert(mnv == MNV_BACK_BRAKE);
+	const char *p = expect_event(tx_log, ",MODE,from=");
+	p = expect_after(p, ",to=RUN\n");
+	p = expect_event(p, ",STUCK,fl=50,fr=2000,ticks=3\n");
+	p = expect_event(p, ",MNV,phase=BACK_WAIT_STOP,steer=");
+	p = expect_event(p, ",MNV,phase=BACK_BRAKE,steer=");
+	assert(!strstr(tx_log, "$D1:") && !strstr(tx_log, "$D2:")); /* level 0 */
+	/* Extended telemetry is opt-in per level and only while driving. */
+	dbg_cmd(":2");
+	clear_log();
+	control_step(&config, k_uptime_get());
+	p = expect_after(tx_log, "$D1:");
+	p = expect_after(p, ",RUN,BACK_");
+	expect_after(p, "$D2:");
+	dbg_cmd(":0");
+	clear_log();
+	control_cmd_stop("wifi");
+	p = expect_event(tx_log, ",STOP,src=wifi\n");
+	control_step(&config, k_uptime_get());
+	p = expect_event(p, ",MNV,phase=NONE,");
+	expect_event(p, ",MODE,from=RUN,to=IDLE\n");
+	/* Manual DRV timeout reports its own stop source. */
+	reset();
+	arm();
+	clear_log();
+	fake_now_ms += 500;
+	assert(manual_timeout_check() == -1);
+	expect_event(tx_log, ",STOP,src=drv_timeout\n");
+}
 static void countdown_cancel_sleep(int64_t ms)
 {
 	fake_now_ms += ms;
-	control_cmd_stop();
+	control_cmd_stop("test");
 	assert(control_request_start());
 	fake_sleep_hook = NULL;
 }
@@ -382,8 +564,55 @@ static void countdown_cases(void)
 	assert(control_is_countdown()); /* old generation cannot finish a new countdown */
 	control_cmd_start();
 	assert(control_is_running());
-	control_cmd_stop();
+	control_cmd_stop("test");
 	assert(!control_is_countdown() && !control_is_running());
+}
+/* UMB-10: raw $ESC/$SRV hold the output only 500 ms, like $DRV. */
+static void raw_hold_cases(void)
+{
+	reset();
+	fake_now_ms = 1000;
+	assert(manual_timeout_check() == -1); /* nothing armed */
+	clear_log();
+	assert(control_bench_esc(1600) && control_bench_servo(100));
+	assert(esc == 1600 && steer_out == 100);
+	assert(!control_is_idle()); /* held output: $SAVE/$BBOX/calibration refuse */
+	assert(!control_try_begin_test(test_guard_epoch()));
+	fake_now_ms = 1499;
+	assert(manual_timeout_check() == 1);
+	assert(esc == 1600);
+	assert(control_bench_esc(1550)); /* refresh before 500 ms re-arms */
+	fake_now_ms = 1998;
+	assert(manual_timeout_check() == 1);
+	assert(esc == 1550 && steer_out == 100);
+	fake_now_ms = 1999;
+	int purged = purges;
+	assert(manual_timeout_check() == -1);
+	assert(esc == 0 && steer_out == 0); /* ESC neutral, servo center */
+	assert(purges == purged + 1);
+	expect_event(tx_log, ",STOP,src=raw_timeout\n");
+	assert(strstr(tx_log, "$STS:STOP\n"));
+	assert(control_is_idle());
+	assert(manual_timeout_check() == -1);
+	/* A stop clears the hold: no late raw_timeout. */
+	assert(control_bench_servo(80));
+	control_cmd_stop("test");
+	fake_now_ms = 5000;
+	clear_log();
+	assert(manual_timeout_check() == -1 && !strstr(tx_log, "raw_timeout"));
+	/* Only while idle. */
+	assert(control_set_drv_enabled(true));
+	assert(!control_bench_esc(1500) && !control_bench_servo(90));
+	control_cmd_stop("test");
+	control_cmd_monitor();
+	assert(!control_bench_esc(1500) && !control_bench_servo(90));
+	control_cmd_stop("test");
+	/* Mode entry clears the hold: a countdown is not stopped 500 ms later. */
+	assert(control_bench_esc(1600));
+	assert(control_request_start());
+	fake_now_ms += 1000;
+	assert(manual_timeout_check() == -1 && control_is_countdown());
+	control_cancel_start_request();
 }
 static jmp_buf timeout_exit;
 static void timeout_wait(int64_t t)
@@ -413,7 +642,11 @@ int main(void)
 	maneuver_cases();
 	maneuver_exit_cases();
 	countdown_cases();
+	debug_event_cases();
+	blackbox_hook_cases();
 	timeout_thread_case();
+	raw_hold_cases();
 	puts("PASS production control: deadline thread, rearm, stale work, 1000ms loop, recovery, "
-	     "cutoff, maneuver phases");
+	     "cutoff, maneuver phases, $EV/$D1/$D2 hooks, black-box tick hook, idle gate, "
+	     "raw $ESC/$SRV 500 ms hold");
 }

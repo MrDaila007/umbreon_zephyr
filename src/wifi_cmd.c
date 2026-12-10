@@ -6,7 +6,8 @@
  * Architecture:
  *   - UART1 (GP4/GP5) IRQ callback fills a ring buffer
  *   - UART0 (GP16/GP17) polling RX accepts the same $ commands for debug
- *   - Dedicated thread wakes on '\n', parses command, dispatches
+ *   - Dedicated thread wakes on any RX byte; line_rx.c assembles lines
+ *     (over-long/overrun lines are dropped whole -> $NAK:overflow, UMB-9)
  *   - Commands that affect control loop are sent via k_msgq
  *   - UART0 (GP16/GP17) remains the debug console / LOG output
  *
@@ -27,6 +28,14 @@
 #include "encoder.h"
 #include "version.h"
 #include "buzzer.h"
+#include "debug_trace.h"
+#include "tx_ring.h"
+#include "failsafe.h"
+#include "blackbox.h"
+#include "async_cmd.h"
+#include "fault_inject.h"
+#include "line_rx.h"
+#include "cmd_parse.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
@@ -54,13 +63,20 @@ static uint8_t rx_buf[RX_BUF_SIZE];
 static volatile uint16_t rx_head;
 static volatile uint16_t rx_tail;
 
-/* Semaphore: ISR posts when '\n' received */
-static K_SEM_DEFINE(rx_line_sem, 0, 1);
+/* Overrun hand-off (UMB-9). The ISR sets rx_gap when the ring is full and
+ * then queues nothing until the thread has consumed every earlier byte and
+ * reported the lost line; input resumes at the next line start (rx_skip_line,
+ * ISR-owned). So a line is either delivered whole or dropped whole. */
+static atomic_t rx_gap = ATOMIC_INIT(0);
+static bool rx_skip_line;
 
-/* ─── Command line buffer ─────────────────────────────────────────────────── */
+/* Semaphore: ISR posts whenever it received any byte */
+static K_SEM_DEFINE(rx_data_sem, 0, 1);
+
+/* ─── Command line buffer (wifi_cmd thread only) ─────────────────────────── */
 #define CMD_BUF_SIZE 512
 static char cmd_buf[CMD_BUF_SIZE];
-static int cmd_len;
+static struct line_rx cmd_rx = { .buf = cmd_buf, .cap = CMD_BUF_SIZE };
 
 /* ─── Async TX ring buffer ───────────────────────────────────────────────── */
 #define TX_BUF_SIZE 1024
@@ -75,6 +91,8 @@ static K_MUTEX_DEFINE(cfg_get_mutex);
 static uint8_t ovf_buf[OVF_BUF_SIZE];
 static volatile uint16_t ovf_head;  /* written by threads (under tx_mutex) */
 static volatile uint16_t ovf_tail;  /* written by ISR only */
+/* Whole messages dropped because ring + overflow lacked room. */
+static atomic_t tx_drops = ATOMIC_INIT(0);
 
 /* ─── Debug log flag ──────────────────────────────────────────────────────── */
 static volatile bool log_on;
@@ -89,45 +107,31 @@ static K_THREAD_STACK_DEFINE(debug_uart_stack, CONFIG_APP_DEBUG_UART_STACK_SIZE)
 static struct k_thread debug_uart_thread_data;
 #endif
 
+#if IS_ENABLED(CONFIG_APP_WIFI_DEBUG_UART_MIRROR)
 static K_MUTEX_DEFINE(debug_uart_tx_mutex);
+#endif
 
 static void dispatch_command(const char *line);
 
-/* ─── Async command worker (long-running commands) ──────────────────────── */
+/* One line_rx result from a command UART. Lines that overflowed or were cut
+ * by an RX overrun are never dispatched; the sender gets one $NAK:overflow.
+ * NUL-corrupted lines are dropped silently like any other non-command line. */
+static void handle_rx_result(const struct line_rx *rx, enum line_rx_result r, bool esp)
+{
+	if (r == LINE_RX_OVERFLOW) {
+		wifi_cmd_send("$NAK:overflow\n");
+	} else if (r == LINE_RX_LINE) {
+		if (rx->buf[0] == '$') {
+			dispatch_command(rx->buf);
+		} else if (esp && rx->len >= 2 && rx->buf[0] == '#' && rx->buf[1] == ' ') {
+			wifi_status_update(rx->buf);
+		}
+	}
+}
+
+/* ─── Async command worker (long-running commands, async_cmd.c) ─────────── */
 static K_THREAD_STACK_DEFINE(wifi_async_stack, CONFIG_APP_WIFI_ASYNC_STACK_SIZE);
 static struct k_thread wifi_async_thread_data;
-
-enum async_cmd_kind {
-	ASYNC_CMD_START = 1,
-	ASYNC_CMD_TEST  = 2,
-};
-
-struct async_cmd_msg {
-	uint8_t kind;
-	char arg[24];
-};
-
-K_MSGQ_DEFINE(async_cmd_q, sizeof(struct async_cmd_msg), 8, 4);
-
-static bool queue_async_start(void)
-{
-	struct async_cmd_msg msg = {
-		.kind = ASYNC_CMD_START,
-		.arg = { 0 },
-	};
-	return k_msgq_put(&async_cmd_q, &msg, K_NO_WAIT) == 0;
-}
-
-static bool queue_async_test(const char *name)
-{
-	struct async_cmd_msg msg = {
-		.kind = ASYNC_CMD_TEST,
-		.arg = { 0 },
-	};
-	strncpy(msg.arg, name, sizeof(msg.arg) - 1);
-	msg.arg[sizeof(msg.arg) - 1] = '\0';
-	return k_msgq_put(&async_cmd_q, &msg, K_NO_WAIT) == 0;
-}
 
 static void wifi_async_thread(void *p1, void *p2, void *p3)
 {
@@ -136,31 +140,22 @@ static void wifi_async_thread(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p3);
 
 	while (1) {
-		struct async_cmd_msg msg;
-		k_msgq_get(&async_cmd_q, &msg, K_FOREVER);
-
-		switch (msg.kind) {
-		case ASYNC_CMD_START:
-			control_cmd_start();
-			break;
-		case ASYNC_CMD_TEST:
-			tests_run_by_name(msg.arg);
-			break;
-		default:
-			break;
-		}
+		(void)async_cmd_run_next(true);
 	}
 }
 
-/* ─── Async TX helpers ────────────────────────────────────────────────────── */
-
-static inline uint16_t tx_free(void)
+/* $TEST and menu tests: known names only, idle only (UMB-1). */
+static bool request_test(const char *name)
 {
-	uint16_t h = tx_head;
-	uint16_t t = tx_tail;
-	/* One slot reserved to distinguish full from empty */
-	return (t > h) ? (t - h - 1) : (TX_BUF_SIZE - h + t - 1);
+	int rc = async_cmd_request_test(name);
+
+	if (rc != 0) {
+		wifi_cmd_send(rc == -EINVAL ? "$NAK:unknown_test\n" : "$NAK:busy\n");
+	}
+	return rc == 0;
 }
+
+/* ─── Async TX helpers ────────────────────────────────────────────────────── */
 
 #if IS_ENABLED(CONFIG_APP_WIFI_DEBUG_UART_MIRROR)
 static void debug_uart_send(const char *str)
@@ -189,39 +184,30 @@ void wifi_cmd_send(const char *str)
 
 	k_mutex_lock(&tx_mutex, K_FOREVER);
 
-	/* If overflow has pending data, all new data must go there to keep FIFO */
-	bool use_ovf = (ovf_head != ovf_tail);
+	/* Heads are producer-owned (tx_mutex); tails may advance in the ISR
+	 * meanwhile, which only frees space. All-or-nothing: a message either
+	 * fits completely (FIFO across main ring then overflow) or is dropped
+	 * whole and counted — never a truncated line. */
+	struct tx_ring ring = { tx_buf, TX_BUF_SIZE, tx_head, tx_tail };
+	struct tx_ring ovf = { ovf_buf, OVF_BUF_SIZE, ovf_head, ovf_tail };
 
-	for (const char *p = str; *p; p++) {
-		if (use_ovf) {
-			uint16_t onext = (ovf_head + 1) % OVF_BUF_SIZE;
-			if (onext == ovf_tail) {
-				break;  /* both buffers full — drop */
-			}
-			ovf_buf[ovf_head] = (uint8_t)*p;
-			ovf_head = onext;
-		} else {
-			uint16_t next = (tx_head + 1) % TX_BUF_SIZE;
-			if (next == tx_tail) {
-				/* Ring full — switch to overflow */
-				use_ovf = true;
-				uint16_t onext = (ovf_head + 1) % OVF_BUF_SIZE;
-				if (onext == ovf_tail) {
-					break;
-				}
-				ovf_buf[ovf_head] = (uint8_t)*p;
-				ovf_head = onext;
-			} else {
-				tx_buf[tx_head] = (uint8_t)*p;
-				tx_head = next;
-			}
-		}
+	if (tx_ring_enqueue_all(&ring, &ovf, (const uint8_t *)str, strlen(str))) {
+		compiler_barrier(); /* publish data before heads */
+		tx_head = ring.head;
+		ovf_head = ovf.head;
+	} else {
+		atomic_inc(&tx_drops);
 	}
 
 	/* Kick TX IRQ — ISR will drain both buffers */
 	uart_irq_tx_enable(uart_dev);
 
 	k_mutex_unlock(&tx_mutex);
+}
+
+uint32_t wifi_cmd_tx_drops(void)
+{
+	return (uint32_t)atomic_get(&tx_drops);
 }
 
 void wifi_cmd_printf(const char *fmt, ...)
@@ -266,28 +252,20 @@ static void debug_uart_thread(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p3);
 
 	char line[CMD_BUF_SIZE];
-	int len = 0;
+	struct line_rx rx;
 
+	line_rx_init(&rx, line, sizeof(line));
 	while (1) {
 		unsigned char c;
 		if (uart_poll_in(debug_uart_dev, &c) != 0) {
-			k_msleep(5);
+			/* Polled RX: the PL011 FIFO holds 32 bytes = 2.8 ms at
+			 * 115200, so the idle sleep must stay below that or long
+			 * lines lose bytes (bench 2026-12-10: 5 ms dropped bytes
+			 * of every burst > ~60 bytes, e.g. a full $SET). */
+			k_msleep(1);
 			continue;
 		}
-
-		if (c == '\n' || c == '\r') {
-			if (len > 0) {
-				line[len] = '\0';
-				if (line[0] == '$') {
-					dispatch_command(line);
-				}
-				len = 0;
-			}
-		} else if (len < (int)sizeof(line) - 1) {
-			line[len++] = (char)c;
-		} else {
-			len = 0;
-		}
+		handle_rx_result(&rx, line_rx_feed(&rx, c), false);
 	}
 }
 #endif
@@ -305,8 +283,52 @@ static inline bool rb_get(uint8_t *c)
 		return false;
 	}
 	*c = rx_buf[rx_tail];
+	compiler_barrier(); /* read the slot before releasing it to the ISR */
 	rx_tail = (rx_tail + 1) % RX_BUF_SIZE;
 	return true;
+}
+
+/* Thread: feed every queued byte; report an ISR overrun only after all bytes
+ * queued before it were consumed (the ISR queues nothing while rx_gap). */
+static void rx_drain(void)
+{
+	for (;;) {
+		bool gap = atomic_get(&rx_gap) != 0;
+		uint8_t c;
+
+		while (rb_get(&c)) {
+			handle_rx_result(&cmd_rx, line_rx_feed(&cmd_rx, c), true);
+		}
+		if (gap) {
+			handle_rx_result(&cmd_rx, line_rx_overrun(&cmd_rx), true);
+			atomic_set(&rx_gap, 0);
+			return;
+		}
+		if (atomic_get(&rx_gap) == 0) {
+			return;
+		}
+		/* Overrun raised while draining: consume the rest, then report. */
+	}
+}
+
+/* ISR only: queue one byte or drop it whole-line (see rx_gap). */
+static void rx_isr_byte(uint8_t c)
+{
+	bool eol = c == '\n' || c == '\r';
+
+	if (atomic_get(&rx_gap) != 0 || rx_skip_line) {
+		rx_skip_line = !eol; /* resume at the next line start */
+		return;
+	}
+	uint16_t next = (rx_head + 1) % RX_BUF_SIZE;
+	if (next == rx_tail) {
+		rx_skip_line = !eol;
+		atomic_set(&rx_gap, 1);
+		return;
+	}
+	rx_buf[rx_head] = c;
+	compiler_barrier(); /* publish data before head */
+	rx_head = next;
 }
 
 /* ─── UART ISR ────────────────────────────────────────────────────────────── */
@@ -319,23 +341,19 @@ static void uart_isr(const struct device *dev, void *user_data)
 		return;
 	}
 
-	/* ── RX ────────────────────────────────────────────────────────────── */
+	/* ── RX: wake the thread on any byte, not only '\n' (UMB-9) ──────── */
+	bool received = false;
 	while (uart_irq_rx_ready(dev)) {
 		uint8_t c;
 		int len = uart_fifo_read(dev, &c, 1);
 		if (len != 1) {
 			continue;
 		}
-
-		uint16_t next = (rx_head + 1) % RX_BUF_SIZE;
-		if (next != rx_tail) {
-			rx_buf[rx_head] = c;
-			rx_head = next;
-		}
-
-		if (c == '\n') {
-			k_sem_give(&rx_line_sem);
-		}
+		rx_isr_byte(c);
+		received = true;
+	}
+	if (received) {
+		k_sem_give(&rx_data_sem);
 	}
 
 	/* ── TX — drain main ring, then overflow ─────────────────────────── */
@@ -373,6 +391,9 @@ static void uart_isr(const struct device *dev, void *user_data)
 
 /* ─── GET response ────────────────────────────────────────────────────────── */
 
+/* Float keys print with %.6g: any value typed with up to 6 significant digits
+ * survives a $GET -> $SET round trip bit-identically (a web UI Read->Write
+ * must not change settings; %.1f once turned SPD1 0.48 into 0.5). */
 static void cmd_get(void)
 {
 	struct car_settings c;
@@ -383,17 +404,17 @@ static void cmd_get(void)
 
 	snprintf(out, sizeof(out),
 		"$CFG:FOD=%d,SOD=%d,ACD=%d,CFD=%d"
-		",KP=%.4f,KI=%.4f,KD=%.4f"
+		",KP=%.6g,KI=%.6g,KD=%.6g"
 		",MSP=%d,XSP=%d,BSP=%d"
 		",MNP=%d,XNP=%d,NTP=%d"
-		",ENH=%d,WDM=%.4f,LMS=%d"
-		",SPD1=%.1f,SPD2=%.1f,SLW=%.2f,KOP=%.1f,KOM=%d,CKU=%d"
-		",COE1=%.2f,COE2=%.2f"
-		",WDD=%.1f,RCW=%d,WDT=%d,WMT=%d,WST=%.1f,STK=%d,STL=%d"
-		",RBC=%d,RDC=%d,RBM=%d,RDM=%d,LBM=%d,LDM=%d,LFS=%.2f,LFM=%d"
-		",BSM=%d,BPS=%d,BFS=%.2f,BFM=%d"
+		",ENH=%d,WDM=%.6g,LMS=%d"
+		",SPD1=%.6g,SPD2=%.6g,SLW=%.6g,KOP=%.6g,KOM=%d,CKU=%d"
+		",COE1=%.6g,COE2=%.6g"
+		",WDD=%.6g,RCW=%d,WDT=%d,WMT=%d,WST=%.6g,STK=%d,STL=%d"
+		",RBC=%d,RDC=%d,RBM=%d,RDM=%d,LBM=%d,LDM=%d,LFS=%.6g,LFM=%d"
+		",BSM=%d,BPS=%d,BFS=%.6g,BFM=%d"
 		",IMR=%d,SVR=%d,CAL=%d"
-		",BEN=%d,BML=%.4f,BLV=%.1f"
+		",BEN=%d,BML=%.6g,BLV=%.6g"
 		",TGF=%d"
 		",IMU=1,DBG=1,SNS=%d,SMX=%d,FWV=%s\n",
 		c.front_obstacle_dist, c.side_open_dist,
@@ -454,13 +475,67 @@ static void cmd_drv(const char *args)
 		wifi_cmd_send("$NAK:busy\n");
 }
 
+/* ─── Raw bench actuator commands (UMB-10) ───────────────────────────────── */
+
+/* $ESC:<us> / $SRV:<deg>: strict decimal inside the configured envelope
+ * (ESC BSP..XSP, servo MNP..XNP), idle only, held 500 ms by control.c. */
+static void cmd_raw(const char *arg, bool esc)
+{
+	struct car_settings c;
+	int v;
+
+	settings_get_copy(&c);
+	bool valid = esc ? cmd_parse_uint_all(arg, c.min_bspeed, c.max_speed, &v)
+			 : cmd_parse_uint_all(arg, c.min_point, c.max_point, &v);
+	if (!valid) {
+		wifi_cmd_send("$NAK:bad_value\n");
+		return;
+	}
+	bool accepted = esc ? control_bench_esc(v) : control_bench_servo(v);
+	wifi_cmd_send(accepted ? "$ACK\n" : "$NAK:busy\n");
+}
+
+/* $SRVCAL:<0..180>: servo calibration over the full mechanical range (the
+ * saved MNP..XNP limits are what is being calibrated). Bench builds only. */
+static void cmd_srvcal(const char *arg)
+{
+#ifdef CONFIG_APP_SERVO_CAL
+	int v;
+
+	if (!cmd_parse_uint_all(arg, 0, 180, &v)) {
+		wifi_cmd_send("$NAK:bad_value\n");
+		return;
+	}
+	wifi_cmd_send(control_bench_servo_cal(v) ? "$ACK\n" : "$NAK:busy\n");
+#else
+	ARG_UNUSED(arg);
+	wifi_cmd_send("$NAK:disabled\n");
+#endif
+}
+
+/* $BEEP:<freq 100..5000>,<ms 10..2000>: strict, out of range is refused. */
+static void cmd_beep(const char *arg)
+{
+	const char *end;
+	int freq;
+	int ms;
+
+	if (cmd_parse_uint(arg, &end, 100, 5000, &freq) && *end == ',' &&
+	    cmd_parse_uint_all(end + 1, 10, 2000, &ms)) {
+		buzzer_beep((unsigned int)freq, (unsigned int)ms);
+		wifi_cmd_send("$ACK\n");
+	} else {
+		wifi_cmd_send("$NAK:bad_beep\n");
+	}
+}
+
 /* ─── Debug console commands ──────────────────────────────────────────────── */
 
 static void cmd_diag(void)
 {
 	wifi_cmd_printf(
 		"$DIAG:SNS=%d,IMU=%d,UP=%lld,BAT=%.2f,BRAW=%.2f,BMIN=%.2f"
-		",RUN=%d,DRV=%d,TAHO=%u,SPD=%.2f,ESC=%d,SNR=%u,I2C=%d,IM=%02X\n",
+		",RUN=%d,DRV=%d,TAHO=%u,SPD=%.2f,ESC=%d,SNR=%u,I2C=%d,IM=%02X,TXD=%u\n",
 		sensors_online_count(),
 		imu_is_ok() ? 1 : 0,
 		k_uptime_get(),
@@ -470,11 +545,12 @@ static void cmd_diag(void)
 		control_is_running() ? 1 : 0,
 		0, /* drv_enabled is static in control.c */
 		taho_get_count(),
-		(double)taho_get_speed(),
+		(double)taho_peek_speed(),
 		car_get_esc_us(),
 		(unsigned int)sensors_restart_count(),
 		sensors_i2c_scan_count(),
-		sensors_i2c_scan_mask());
+		sensors_i2c_scan_mask(),
+		(unsigned int)wifi_cmd_tx_drops());
 }
 
 static void cmd_sns(void)
@@ -513,9 +589,9 @@ static void cmd_snsprof(void)
 	}
 }
 
+/* Read-only: the control thread owns imu_update() (filter/heading state). */
 static void cmd_imu(void)
 {
-	imu_update();
 	wifi_cmd_printf("$IMU:ok=%d,yaw=%.2f,hdg=%.1f\n",
 			imu_is_ok() ? 1 : 0,
 			(double)imu_get_yaw_rate(),
@@ -531,9 +607,9 @@ static void cmd_pid(void)
 			",SPD=%.2f,TAHO=%u,TSPD=%.2f,ESC=%d\n",
 			(double)c.pid_kp, (double)c.pid_ki,
 			(double)c.pid_kd,
-			(double)taho_get_speed(),
+			(double)taho_peek_control_speed(), /* SPD: what the PID sees */
 			taho_get_count(),
-			(double)taho_get_speed(),
+			(double)taho_peek_speed(),
 			car_get_esc_us());
 }
 
@@ -544,12 +620,41 @@ static void cmd_sys(void)
 
 	wifi_cmd_printf("$SYS:UP=%lld,BAT=%.2f"
 			",MNP=%d,XNP=%d,NTP=%d"
-			",LOOP=%d,SNS=%d\n",
+			",LOOP=%d,SNS=%d,RST=%s,PFAULT=%d,WDTREF=%u\n",
 			k_uptime_get(),
 			(double)battery_get_voltage(),
 			c.min_point, c.max_point, c.neutral_point,
 			c.loop_ms,
-		sensors_online_count());
+		sensors_online_count(),
+		failsafe_reset_cause_name(failsafe_reset_cause()),
+		failsafe_prev_fault() ? 1 : 0,
+		(unsigned int)failsafe_wdt_refusals());
+}
+
+/* $SAVE (flash erase stalls XIP) and $BBOX (paced dump) only while nothing
+ * moves: no RUN/countdown/MONITOR/manual drive, no recovery, no $TEST. */
+static bool system_idle(void)
+{
+	return control_is_idle() && !tests_is_active();
+}
+
+static void cmd_save(void)
+{
+	if (!system_idle()) {
+		wifi_cmd_send("$NAK:busy\n");
+		return;
+	}
+	settings_save();
+	wifi_cmd_send("$ACK\n");
+}
+
+static void cmd_bbox(void)
+{
+	if (!system_idle()) {
+		wifi_cmd_send("$NAK:busy\n");
+		return;
+	}
+	blackbox_cmd_dump();
 }
 
 static void cmd_enc(void)
@@ -585,12 +690,15 @@ static void cmd_help(void)
 		"$L: $PING $GET $SET:<k>=<v>,... $SAVE $LOAD $RST\n"
 		"$L: $START $STOP $MONITOR $STATUS $BAT\n"
 		"$L: $DRV:<steer>,<speed> $DRVEN $DRVOFF\n"
-		"$L: $SRV:<angle> $ESC:<us>\n"
+		"$L: $SRV:<angle> $ESC:<us> $SRVCAL:<0-180>\n"
 		"$L: $BEEP or $BEEP:<freq>,<ms>\n"
-		"$L: $TEST:<name> (lidar,servo,taho,esc,speed,autotune,reactive,cal)\n"
+		"$L: $TEST:<name> (lidar,servo,taho,esc,speed,autotune,pidtune,reactive,cal)\n"
 		"$L: --- Debug ---\n"
 		"$L: $DIAG $SNS $SNSPROF $IMU $PID $SYS $ENC $DSP $HELP\n"
+		"$L: $BBOX (black box dump, idle only)\n"
 		"$L: $LOG:ON $LOG:OFF (toggle debug log forwarding)\n"
+		"$L: $DBG:<0|1|2> $DBG? (extended telemetry $D1/$D2)\n"
+		"$L: $FI:TOF=<0-5>,off|on IMU=fail|ok TACH=freeze|ok HANG=control FAULT CLR $FI?\n"
 	);
 }
 
@@ -606,7 +714,7 @@ static void try_start_async(void)
 						   : "$NAK:already_starting\n");
 		return;
 	}
-	if (!queue_async_start()) {
+	if (!async_cmd_queue_start()) {
 		control_cancel_start_request();
 		wifi_cmd_send("$NAK:busy\n");
 		return;
@@ -625,8 +733,7 @@ static void dispatch_command(const char *line)
 	} else if (strncmp(line, "$SET:", 5) == 0) {
 		cmd_set(line + 5);
 	} else if (strcmp(line, "$SAVE") == 0) {
-		settings_save();
-		wifi_cmd_send("$ACK\n");
+		cmd_save();
 	} else if (strcmp(line, "$LOAD") == 0) {
 		if (settings_load()) {
 			wifi_cmd_send("$ACK\n");
@@ -639,7 +746,7 @@ static void dispatch_command(const char *line)
 	} else if (strcmp(line, "$START") == 0) {
 		try_start_async();
 	} else if (strcmp(line, "$STOP") == 0) {
-		control_cmd_stop();
+		control_cmd_stop("wifi");
 	} else if (strcmp(line, "$MONITOR") == 0) {
 		control_cmd_monitor();
 	} else if (strcmp(line, "$RECOVER") == 0) {
@@ -662,14 +769,7 @@ static void dispatch_command(const char *line)
 		buzzer_play(BUZZER_BOOT_READY);
 		wifi_cmd_send("$ACK\n");
 	} else if (strncmp(line, "$BEEP:", 6) == 0) {
-		int freq = 0;
-		int ms = 0;
-		if (sscanf(line + 6, "%d,%d", &freq, &ms) == 2) {
-			buzzer_beep(CLAMP(freq, 100, 5000), CLAMP(ms, 10, 2000));
-			wifi_cmd_send("$ACK\n");
-		} else {
-			wifi_cmd_send("$NAK:bad_beep\n");
-		}
+		cmd_beep(line + 6);
 	} else if (strcmp(line, "$PWR") == 0) {
 		wifi_cmd_printf("$PWR:BAT=%.2f,RAW=%.2f,MIN=%.2f,ESC=%d\n",
 			(double)battery_get_voltage(),
@@ -677,19 +777,15 @@ static void dispatch_command(const char *line)
 			(double)battery_get_min_voltage(),
 			car_get_esc_us());
 	} else if (strncmp(line, "$TEST:", 6) == 0) {
-		if (!queue_async_test(line + 6)) {
-			wifi_cmd_send("$NAK:busy\n");
-		}
+		(void)request_test(line + 6);
 	} else if (strncmp(line, "$DRV:", 5) == 0) {
 		cmd_drv(line + 5);
+	} else if (strncmp(line, "$SRVCAL:", 8) == 0) {
+		cmd_srvcal(line + 8);
 	} else if (strncmp(line, "$SRV:", 5) == 0) {
-		int angle = CLAMP(atoi(line + 5), 0, 180);
-		if (!control_bench_servo(angle))
-			wifi_cmd_send("$NAK:busy\n");
+		cmd_raw(line + 5, false);
 	} else if (strncmp(line, "$ESC:", 5) == 0) {
-		int val = CLAMP(atoi(line + 5), 1000, 2000);
-		if (!control_bench_esc(val))
-			wifi_cmd_send("$NAK:busy\n");
+		cmd_raw(line + 5, true);
 	} else if (strcmp(line, "$DRVEN") == 0) {
 		wifi_cmd_send(control_set_drv_enabled(true) ? "$ACK\n" : "$NAK:busy\n");
 	} else if (strcmp(line, "$DRVOFF") == 0) {
@@ -708,12 +804,18 @@ static void dispatch_command(const char *line)
 		cmd_pid();
 	} else if (strcmp(line, "$SYS") == 0) {
 		cmd_sys();
+	} else if (strcmp(line, "$BBOX") == 0) {
+		cmd_bbox();
 	} else if (strcmp(line, "$ENC") == 0) {
 		cmd_enc();
 	} else if (strcmp(line, "$DSP") == 0) {
 		cmd_dsp();
 	} else if (strcmp(line, "$HELP") == 0) {
 		cmd_help();
+	} else if (strcmp(line, "$DBG?") == 0 || strncmp(line, "$DBG:", 5) == 0) {
+		dbg_cmd(line + 4);
+	} else if (strcmp(line, "$FI?") == 0 || strncmp(line, "$FI:", 4) == 0) {
+		fault_inject_cmd(line + 3); /* bench only: $NAK:disabled in race */
 	} else if (strcmp(line, "$LOG:ON") == 0) {
 		log_on = true;
 		wifi_cmd_send("$ACK\n");
@@ -742,7 +844,7 @@ static void wifi_cmd_thread(void *p1, void *p2, void *p3)
 	/* Poll on both UART semaphore and OLED menu command queue */
 	struct k_poll_event poll_events[2] = {
 		K_POLL_EVENT_INITIALIZER(K_POLL_TYPE_SEM_AVAILABLE,
-					 K_POLL_MODE_NOTIFY_ONLY, &rx_line_sem),
+					 K_POLL_MODE_NOTIFY_ONLY, &rx_data_sem),
 		K_POLL_EVENT_INITIALIZER(K_POLL_TYPE_MSGQ_DATA_AVAILABLE,
 					 K_POLL_MODE_NOTIFY_ONLY, &menu_cmd_q),
 	};
@@ -758,25 +860,9 @@ static void wifi_cmd_thread(void *p1, void *p2, void *p3)
 		poll_events[0].state = K_POLL_STATE_NOT_READY;
 		poll_events[1].state = K_POLL_STATE_NOT_READY;
 
-		/* Handle UART line if available */
-		if (k_sem_take(&rx_line_sem, K_NO_WAIT) == 0) {
-			uint8_t c;
-			while (rb_get(&c)) {
-				if (c == '\n' || c == '\r') {
-					if (cmd_len > 0) {
-						cmd_buf[cmd_len] = '\0';
-						if (cmd_buf[0] == '$') {
-							dispatch_command(cmd_buf);
-						} else if (cmd_buf[0] == '#' && cmd_len >= 2 &&
-							   cmd_buf[1] == ' ') {
-							wifi_status_update(cmd_buf);
-						}
-						cmd_len = 0;
-					}
-				} else if (cmd_len < CMD_BUF_SIZE - 1) {
-					cmd_buf[cmd_len++] = (char)c;
-				}
-			}
+		/* Handle UART bytes if any arrived */
+		if (k_sem_take(&rx_data_sem, K_NO_WAIT) == 0) {
+			rx_drain();
 		}
 
 		/* Handle OLED menu commands */
@@ -786,8 +872,8 @@ static void wifi_cmd_thread(void *p1, void *p2, void *p3)
 			case MCMD_START:
 				try_start_async();
 				break;
-			case MCMD_STOP:  control_cmd_stop();  break;
-			case MCMD_SAVE:  settings_save(); wifi_cmd_send("$ACK\n"); break;
+			case MCMD_STOP:  control_cmd_stop("menu");  break;
+			case MCMD_SAVE:  cmd_save(); break;
 			case MCMD_LOAD:
 				settings_load();
 				wifi_cmd_send("$ACK\n");
@@ -806,8 +892,10 @@ static void wifi_cmd_thread(void *p1, void *p2, void *p3)
 						"lidar", "servo", "taho", "esc",
 						"speed", "autotune", "reactive", "cal",
 					};
-					if (!queue_async_test(test_names[mcmd - MCMD_TEST_BASE])) {
-						wifi_cmd_send("$NAK:busy\n");
+					if (!request_test(test_names[mcmd - MCMD_TEST_BASE]) &&
+					    !tests_is_active()) {
+						/* Nothing runs: leave SCR_TEST_RUNNING. */
+						display_notify_test_state(false);
 					}
 				}
 				break;

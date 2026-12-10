@@ -28,7 +28,8 @@ LOG_MODULE_REGISTER(settings, LOG_LEVEL_INF);
 #define NVS_KEY_TRACK_DATA 3
 
 #define SETTINGS_MAGIC     0x554D4252  /* "UMBR" */
-#define SETTINGS_VERSION   13
+#define SETTINGS_VERSION   14
+#define SETTINGS_VERSION_V13 13
 #define SETTINGS_VERSION_V12 12
 #define SETTINGS_VERSION_V11 11
 #define SETTINGS_VERSION_V10 10
@@ -37,6 +38,10 @@ static struct nvs_fs nvs;
 static bool nvs_ready;
 
 /* ─── NVS storage structure (packed for flash) ────────────────────────────── */
+/* v14 stores the servo points (0..180) as uint8_t. v10..v13 declared them
+ * int8_t, but every record holds the same byte, so all versions read them as
+ * uint8_t: a v13 "150" (0x96) loads as 150, not -106 (UMB-8). v13 and v14
+ * share this exact layout and differ only in the version byte. */
 struct __attribute__((packed)) nvs_settings {
 	uint32_t magic;
 	uint8_t  version;
@@ -50,9 +55,9 @@ struct __attribute__((packed)) nvs_settings {
 	int16_t  min_speed;
 	int16_t  max_speed;
 	int16_t  min_bspeed;
-	int8_t   min_point;
-	int8_t   max_point;
-	int8_t   neutral_point;
+	uint8_t  min_point;
+	uint8_t  max_point;
+	uint8_t  neutral_point;
 	int16_t  encoder_holes;
 	float    wheel_diam_m;
 	int16_t  loop_ms;
@@ -106,9 +111,9 @@ struct __attribute__((packed)) nvs_settings_v12 {
 	int16_t  min_speed;
 	int16_t  max_speed;
 	int16_t  min_bspeed;
-	int8_t   min_point;
-	int8_t   max_point;
-	int8_t   neutral_point;
+	uint8_t  min_point;
+	uint8_t  max_point;
+	uint8_t  neutral_point;
 	int16_t  encoder_holes;
 	float    wheel_diam_m;
 	int16_t  loop_ms;
@@ -155,9 +160,9 @@ struct __attribute__((packed)) nvs_settings_v11 {
 	int16_t  min_speed;
 	int16_t  max_speed;
 	int16_t  min_bspeed;
-	int8_t   min_point;
-	int8_t   max_point;
-	int8_t   neutral_point;
+	uint8_t  min_point;
+	uint8_t  max_point;
+	uint8_t  neutral_point;
 	int16_t  encoder_holes;
 	float    wheel_diam_m;
 	int16_t  loop_ms;
@@ -202,9 +207,9 @@ struct __attribute__((packed)) nvs_settings_v10 {
 	int16_t  min_speed;
 	int16_t  max_speed;
 	int16_t  min_bspeed;
-	int8_t   min_point;
-	int8_t   max_point;
-	int8_t   neutral_point;
+	uint8_t  min_point;
+	uint8_t  max_point;
+	uint8_t  neutral_point;
 	int16_t  encoder_holes;
 	float    wheel_diam_m;
 	int16_t  loop_ms;
@@ -369,9 +374,9 @@ static void populate_nvs(struct nvs_settings *s)
 	s->min_speed    = (int16_t)cfg.min_speed;
 	s->max_speed    = (int16_t)cfg.max_speed;
 	s->min_bspeed   = (int16_t)cfg.min_bspeed;
-	s->min_point    = (int8_t)cfg.min_point;
-	s->max_point    = (int8_t)cfg.max_point;
-	s->neutral_point = (int8_t)cfg.neutral_point;
+	s->min_point    = (uint8_t)cfg.min_point;
+	s->max_point    = (uint8_t)cfg.max_point;
+	s->neutral_point = (uint8_t)cfg.neutral_point;
 	s->encoder_holes = (int16_t)cfg.encoder_holes;
 	s->wheel_diam_m  = cfg.wheel_diam_m;
 	s->loop_ms       = (int16_t)cfg.loop_ms;
@@ -664,7 +669,8 @@ bool settings_load(void)
 	}
 
 	k_mutex_lock(&cfg_mutex, K_FOREVER);
-	if (len == sizeof(struct nvs_settings) && s->version == SETTINGS_VERSION) {
+	if (len == sizeof(struct nvs_settings) &&
+	    (s->version == SETTINGS_VERSION || s->version == SETTINGS_VERSION_V13)) {
 		if (compute_checksum(s) != s->checksum) {
 			k_mutex_unlock(&cfg_mutex);
 			LOG_WRN("Settings checksum mismatch");
