@@ -4,11 +4,13 @@ LDFLAGS := -lm
 
 # Zephyr workspace
 PROJECT_ROOT  := $(abspath ..)
-ZEPHYR_VENV   ?= $(HOME)/zephyrproject-v4.4/.venv/bin/activate
-ZEPHYR_BASE   ?= $(HOME)/zephyrproject-v4.4/zephyr
+ZEPHYR_VENV   ?= /media/user/D/Misc/zephyrproject-v4.4/.venv/bin/activate
+ZEPHYR_BASE   ?= /media/user/D/Misc/zephyrproject-v4.4/zephyr
+export ZEPHYR_SDK_INSTALL_DIR ?= /media/user/D/Misc/zephyr-sdk-1.0.0
 ZTEST_SRC     := ztest
 ZTEST_BUILD   ?= $(PROJECT_ROOT)/build/ztest
-ZTEST_BOARD   := native_sim
+# 32-bit native_sim needs gcc-multilib; 64-bit works out of the box.
+ZTEST_BOARD   ?= native_sim/native/64
 
 .PHONY: all test test-host test-ztest clean clean-ztest
 
@@ -21,15 +23,17 @@ test: test-host test-ztest
 test_unit: test_unit.c zephyr_stubs.h test_runner.h
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
 
-test_maneuver: test_maneuver.c test_runner.h
-	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
+PRODUCTION_TESTS := test_maneuver test_settings test_sensors test_sensing test_wifi_status test_debug_trace test_blackbox test_failsafe test_tests_guard test_fault_inject test_fault_inject_off test_line_rx test_wifi_cmd test_wifi_cmd_off
+HOST_FAKE_FLAGS := -D_GNU_SOURCE -Ifakes -I../src -pthread -ffunction-sections -fdata-sections
+HOST_FAKE_LDFLAGS := -pthread -Wl,--gc-sections
+PRODUCTION_DEPS := $(wildcard ../src/*.c ../src/*.h fakes/*.h fakes/zephyr/*.h fakes/zephyr/*/*.h)
 
-test-host: test_unit test_maneuver
-	@echo "══ Host unit tests ══"
+$(PRODUCTION_TESTS): %: %.c $(PRODUCTION_DEPS) settings_cases.h
+	$(CC) $(CFLAGS) $(HOST_FAKE_FLAGS) -o $@ $< fakes/fake_zephyr.c $(if $(filter-out test_settings,$@),../src/settings_validation.c,) $(LDFLAGS) $(HOST_FAKE_LDFLAGS)
+
+test-host: test_unit $(PRODUCTION_TESTS)
 	@./test_unit
-	@echo ""
-	@echo "══ Maneuver state machine tests ══"
-	@./test_maneuver
+	@set -e; for test in $(PRODUCTION_TESTS); do ./$$test; done
 
 # ── Zephyr ztest (native_sim) ────────────────────────────────────────────────
 test-ztest:
@@ -42,7 +46,7 @@ test-ztest:
 
 # ── Clean ─────────────────────────────────────────────────────────────────────
 clean:
-	rm -f test_unit test_maneuver
+	rm -f test_unit $(PRODUCTION_TESTS)
 
 clean-ztest:
 	rm -rf $(ZTEST_BUILD)

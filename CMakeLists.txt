@@ -81,11 +81,21 @@ target_sources(app PRIVATE
     src/sensors.c
     src/imu.c
     src/wifi_cmd.c
+    src/line_rx.c
+    src/cmd_parse.c
+    src/tx_ring.c
+    src/debug_trace.c
+    src/failsafe.c
+    src/blackbox.c
+    src/wifi_status.c
     src/control.c
     src/settings.c
+    src/settings_validation.c
     src/battery.c
     src/buzzer.c
     src/tests.c
+    src/test_guard.c
+    src/async_cmd.c
     src/encoder.c
     src/display.c
     src/display_hal.c
@@ -103,3 +113,6 @@ target_sources(app PRIVATE
     src/screens/screen_calibrating.c
     src/qrcodegen.c
 )
+
+# Bench-only $FI commands (race.conf: CONFIG_APP_FAULT_INJECTION=n).
+target_sources_ifdef(CONFIG_APP_FAULT_INJECTION app PRIVATE src/fault_inject.c)

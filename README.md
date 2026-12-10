@@ -1,7 +1,7 @@
 # Umbreon Zephyr — Autonomous Roborace Firmware
 
 Firmware for the Umbreon autonomous racing robot running on Zephyr RTOS.
-Targets Zephyr v4.4 (recommended) for RP2350 (Raspberry Pi Pico 2).
+Targets Zephyr v4.4 (recommended) for RP2350 (Raspberry Pi Pico 2 and Pico 2W).
 
 ## Hardware
 
@@ -127,15 +127,20 @@ Or apply patches manually to an existing v4.1 workspace:
 ### Build
 
 ```bash
-make build                  # standard build (UART0 console)
-make build-usb              # USB CDC-ACM console instead
+make build                  # Pico 2 race build → ./build
+make build-pico2w           # Pico 2W race build → ./build-pico2w
+make build-usb              # USB CDC-ACM console instead (Pico 2)
+make build-usb-pico2w       # USB CDC-ACM console (Pico 2W)
 ```
+
+Pico 2W uses the same car pins and the ESP8266 on UART1. GP23, GP24, GP25 and GP29 stay with the onboard CYW43439, and that radio is left disabled. The Pico 2W user LED does not blink. Flash the 2W image with `make flash-pico2w`.
 
 Or manually:
 
 ```bash
 cd ~/zephyrproject-v4.4 && source .venv/bin/activate
 west build -b rpi_pico2/rp2350a/m33 -d /path/to/umbreon_zephyr/build --pristine always /path/to/umbreon_zephyr
+west build -b rpi_pico2/rp2350a/m33/w -d /path/to/umbreon_zephyr/build-pico2w --pristine always /path/to/umbreon_zephyr
 ```
 
 ### Flash
@@ -359,7 +364,9 @@ shown in yellow. Real overlaps are red and block CI.
 
 | File | Purpose |
 |------|---------|
-| `main.c` | Subsystem initialization, watchdog setup |
+| `main.c` | Subsystem initialization, reset-cause report |
+| `failsafe.c/h` | Fatal-error handler (ESC/servo neutral, fault record, reboot), control-thread-only watchdog, reset cause |
+| `blackbox.c/h` | Reset-surviving per-tick ring + fault record, `$BBOX` dump |
 | `car.c/h` | PWM servo/ESC control, PID speed controller |
 | `sensors.c/h` | 6x VL53L0X polling via Zephyr sensor API |
 | `imu.c/h` | MPU-6050 gyro Z, calibration, heading integration |

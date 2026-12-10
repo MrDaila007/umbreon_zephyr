@@ -128,10 +128,12 @@ Preserved verbatim (pre-merge) as `AGENTS.original.md`.
 
 ## Build
 - Race / track (default, no UART0 debug): `make build` or `make build-race` → `./build`
-- Bench debug (UART0 console, logs, $ commands on GP16/GP17): `make build-bench` → `./build-bench`
-- USB console (bench): `make build-usb`
-- HIL (no sensors): `make build-hil`
-- Manual west build: `cd ~/zephyrproject-v4.4 && source .venv/bin/activate && west build -b rpi_pico2/rp2350a/m33 -d /path/to/umbreon_zephyr/build --pristine always /path/to/umbreon_zephyr`
+- Pico 2W race build (same pins, ESP8266, onboard radio off): `make build-pico2w` → `./build-pico2w`
+- Bench debug (UART0 console, logs, $ commands on GP16/GP17): `make build-bench` → `./build-bench`; Pico 2W: `make build-bench-pico2w`
+- USB console (bench): `make build-usb`; Pico 2W: `make build-usb-pico2w`
+- HIL (no sensors): `make build-hil`; Pico 2W: `make build-hil-pico2w`
+- Manual west build: `cd /media/user/D/Misc/zephyrproject-v4.4 && source .venv/bin/activate && west build -b rpi_pico2/rp2350a/m33 -d /path/to/umbreon_zephyr/build --pristine always /path/to/umbreon_zephyr`
+- Pico 2W manual west build: same command with `-b rpi_pico2/rp2350a/m33/w` and `-d /path/to/umbreon_zephyr/build-pico2w`
 
 ## Flash
 - UF2 (BOOTSEL): `make flash`
@@ -183,8 +185,8 @@ Preserved verbatim (pre-merge) as `AGENTS.original.md`.
 - Dashboard connects to: 127.0.0.1:8023 (real) or 127.0.0.1:8123 (sim)
 
 ## Notes
-- Zephyr dir: `~/zephyrproject-v4.4` (adjust in Makefile if needed)
-- SDK dir: `~/zephyr-sdk-1.0.0` (adjust in setup_zephyr.sh if needed)
+- Zephyr dir: `/media/user/D/Misc/zephyrproject-v4.4` (`ZEPHYR_DIR` in Makefile, overridable)
+- SDK dir: `/media/user/D/Misc/zephyr-sdk-1.0.0` (`ZEPHYR_SDK_INSTALL_DIR`, also registered in the CMake package registry)
 - Build dir: `./build` in the project root (configurable via Makefile)
 - WiFi protocol: UART1 (GP4/GP5) with ESP8266, ASCII commands prefixed with `$`
 - Source layout: `src/` contains main.c, car.c, sensors.c, imu.c, etc.

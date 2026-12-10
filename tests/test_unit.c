@@ -31,103 +31,6 @@ static inline int map_val(int x, int in_min, int in_max, int out_min, int out_ma
 	return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
 }
 
-/* ─── cfg struct for parse_set_pair tests ─────────────────────────────────── */
-struct car_settings {
-	int front_obstacle_dist;
-	int side_open_dist;
-	int all_close_dist;
-	int close_front_dist;
-	float pid_kp;
-	float pid_ki;
-	float pid_kd;
-	int min_speed;
-	int max_speed;
-	int min_bspeed;
-	int min_point;
-	int max_point;
-	int neutral_point;
-	int encoder_holes;
-	float wheel_diam_m;
-	int loop_ms;
-	float spd_clear;
-	float spd_blocked;
-	float spd_slew;
-	float kick_pct;
-	int kick_ms;
-	float coe_clear;
-	float coe_blocked;
-	float wrong_dir_deg;
-	bool race_cw;
-	int stuck_thresh;
-	int stall_thresh;
-	bool imu_rotate;
-	bool servo_reverse;
-	bool calibrated;
-	bool bat_enabled;
-	float bat_multiplier;
-	float bat_low;
-	int tach_glitch_filter_us;
-};
-
-static struct car_settings cfg;
-
-/* From wifi_cmd.c:208-256 — copy of parse_set_pair */
-static bool parse_set_pair(const char *pair)
-{
-	const char *eq = strchr(pair, '=');
-	if (!eq) {
-		return false;
-	}
-
-	char key[8];
-	int klen = eq - pair;
-	if (klen <= 0 || klen >= (int)sizeof(key)) {
-		return false;
-	}
-	memcpy(key, pair, klen);
-	key[klen] = '\0';
-	const char *val = eq + 1;
-
-	if      (strcmp(key, "FOD")  == 0) cfg.front_obstacle_dist = CLAMP(atoi(val), 10, MAX_SENSOR_RANGE);
-	else if (strcmp(key, "SOD")  == 0) cfg.side_open_dist      = CLAMP(atoi(val), 10, MAX_SENSOR_RANGE);
-	else if (strcmp(key, "ACD")  == 0) cfg.all_close_dist      = CLAMP(atoi(val), 10, MAX_SENSOR_RANGE);
-	else if (strcmp(key, "CFD")  == 0) cfg.close_front_dist    = CLAMP(atoi(val), 10, MAX_SENSOR_RANGE);
-	else if (strcmp(key, "KP")   == 0) cfg.pid_kp              = strtof(val, NULL);
-	else if (strcmp(key, "KI")   == 0) cfg.pid_ki              = strtof(val, NULL);
-	else if (strcmp(key, "KD")   == 0) cfg.pid_kd              = strtof(val, NULL);
-	else if (strcmp(key, "MSP")  == 0) cfg.min_speed           = CLAMP(atoi(val), 1000, 2000);
-	else if (strcmp(key, "XSP")  == 0) cfg.max_speed           = CLAMP(atoi(val), 1000, 2000);
-	else if (strcmp(key, "BSP")  == 0) cfg.min_bspeed          = CLAMP(atoi(val), 1000, 2000);
-	else if (strcmp(key, "MNP")  == 0) cfg.min_point           = CLAMP(atoi(val), 0, 180);
-	else if (strcmp(key, "XNP")  == 0) cfg.max_point           = CLAMP(atoi(val), 0, 180);
-	else if (strcmp(key, "NTP")  == 0) cfg.neutral_point       = CLAMP(atoi(val), 0, 180);
-	else if (strcmp(key, "ENH")  == 0) cfg.encoder_holes       = MAX(atoi(val), 1);
-	else if (strcmp(key, "WDM")  == 0) cfg.wheel_diam_m        = strtof(val, NULL);
-	else if (strcmp(key, "LMS")  == 0) cfg.loop_ms             = MAX(atoi(val), 10);
-	else if (strcmp(key, "SPD1") == 0) cfg.spd_clear           = strtof(val, NULL);
-	else if (strcmp(key, "SPD2") == 0) cfg.spd_blocked         = strtof(val, NULL);
-	else if (strcmp(key, "SLW")  == 0) cfg.spd_slew           = strtof(val, NULL);
-	else if (strcmp(key, "KOP")  == 0) cfg.kick_pct           = strtof(val, NULL);
-	else if (strcmp(key, "KOM")  == 0) cfg.kick_ms            = MAX(atoi(val), 0);
-	else if (strcmp(key, "COE1") == 0) cfg.coe_clear           = strtof(val, NULL);
-	else if (strcmp(key, "COE2") == 0) cfg.coe_blocked         = strtof(val, NULL);
-	else if (strcmp(key, "WDD")  == 0) cfg.wrong_dir_deg       = strtof(val, NULL);
-	else if (strcmp(key, "RCW")  == 0) cfg.race_cw             = atoi(val) != 0;
-	else if (strcmp(key, "STK")  == 0) cfg.stuck_thresh        = MAX(atoi(val), 0);
-	else if (strcmp(key, "STL")  == 0) cfg.stall_thresh        = MAX(atoi(val), 0);
-	else if (strcmp(key, "IMR")  == 0) cfg.imu_rotate          = atoi(val) != 0;
-	else if (strcmp(key, "SVR")  == 0) cfg.servo_reverse       = atoi(val) != 0;
-	else if (strcmp(key, "CAL")  == 0) cfg.calibrated          = atoi(val) != 0;
-	else if (strcmp(key, "BEN")  == 0) cfg.bat_enabled         = atoi(val) != 0;
-	else if (strcmp(key, "BML")  == 0) cfg.bat_multiplier      = strtof(val, NULL);
-	else if (strcmp(key, "BLV")  == 0) cfg.bat_low             = strtof(val, NULL);
-	else if (strcmp(key, "TGF")  == 0) cfg.tach_glitch_filter_us = CLAMP(atoi(val), 1, 500);
-	else return false;
-
-	return true;
-}
-
-/* Speed formula from tachometer.c:100-101 (extracted, no atomics) */
 static float speed_formula(float wheel_diam_m, int encoder_holes, uint32_t elapsed_us)
 {
 	if (elapsed_us == 0 || elapsed_us > 500000 || encoder_holes <= 0) {
@@ -252,133 +155,23 @@ TEST(test_map_esc_forward)
  * Tests: parse_set_pair()
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-TEST(test_parse_valid_int)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("FOD=800"));
-	ASSERT_EQ(cfg.front_obstacle_dist, 800);
-}
 
-TEST(test_parse_valid_float)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("KP=1.5"));
-	ASSERT_FLOAT_EQ(cfg.pid_kp, 1.5f, 0.001f);
-}
 
-TEST(test_parse_valid_bool)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("RCW=1"));
-	ASSERT_TRUE(cfg.race_cw);
-	ASSERT_TRUE(parse_set_pair("RCW=0"));
-	ASSERT_FALSE(cfg.race_cw);
-}
 
-TEST(test_parse_no_equals)
-{
-	ASSERT_FALSE(parse_set_pair("FOD800"));
-}
 
-TEST(test_parse_empty_key)
-{
-	ASSERT_FALSE(parse_set_pair("=800"));
-}
 
-TEST(test_parse_key_too_long)
-{
-	ASSERT_FALSE(parse_set_pair("TOOLONGKEY=800"));
-}
 
-TEST(test_parse_unknown_key)
-{
-	ASSERT_FALSE(parse_set_pair("ZZZ=123"));
-}
 
-TEST(test_parse_clamp_lms_zero)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("LMS=0"));
-	ASSERT_EQ(cfg.loop_ms, 10);  /* clamped to minimum 10 */
-}
 
-TEST(test_parse_clamp_lms_negative)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("LMS=-5"));
-	ASSERT_EQ(cfg.loop_ms, 10);
-}
 
-TEST(test_parse_clamp_enh_zero)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("ENH=0"));
-	ASSERT_EQ(cfg.encoder_holes, 1);  /* clamped to minimum 1 */
-}
 
-TEST(test_parse_clamp_fod_too_low)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("FOD=1"));
-	ASSERT_EQ(cfg.front_obstacle_dist, 10);  /* clamped */
-}
 
-TEST(test_parse_clamp_fod_too_high)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("FOD=9999"));
-	ASSERT_EQ(cfg.front_obstacle_dist, MAX_SENSOR_RANGE);
-}
 
-TEST(test_parse_clamp_esc_range)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("MSP=500"));
-	ASSERT_EQ(cfg.min_speed, 1000);  /* clamped to ESC min */
-	ASSERT_TRUE(parse_set_pair("XSP=3000"));
-	ASSERT_EQ(cfg.max_speed, 2000);  /* clamped to ESC max */
-}
 
-TEST(test_parse_clamp_servo_range)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("MNP=999"));
-	ASSERT_EQ(cfg.min_point, 180);  /* clamped */
-	ASSERT_TRUE(parse_set_pair("XNP=-10"));
-	ASSERT_EQ(cfg.max_point, 0);    /* clamped */
-}
 
-TEST(test_parse_normal_values)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("LMS=40"));
-	ASSERT_EQ(cfg.loop_ms, 40);
-	ASSERT_TRUE(parse_set_pair("ENH=62"));
-	ASSERT_EQ(cfg.encoder_holes, 62);
-	ASSERT_TRUE(parse_set_pair("WDM=0.065"));
-	ASSERT_FLOAT_EQ(cfg.wheel_diam_m, 0.065f, 0.001f);
-}
 
-TEST(test_parse_tgf_normal)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("TGF=35"));
-	ASSERT_EQ(cfg.tach_glitch_filter_us, 35);
-}
 
-TEST(test_parse_tgf_clamp_low)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("TGF=0"));
-	ASSERT_EQ(cfg.tach_glitch_filter_us, 1);
-}
 
-TEST(test_parse_tgf_clamp_high)
-{
-	memset(&cfg, 0, sizeof(cfg));
-	ASSERT_TRUE(parse_set_pair("TGF=999"));
-	ASSERT_EQ(cfg.tach_glitch_filter_us, 500);
-}
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * Tests: speed_formula (taho_get_speed core math)
@@ -462,136 +255,6 @@ TEST(test_tach_filter_clamp_high)
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * Tests: RUN start-state machine invariants
- * ═══════════════════════════════════════════════════════════════════════════ */
-
-enum control_start_state {
-	CTRL_START_IDLE = 0,
-	CTRL_START_COUNTDOWN,
-	CTRL_START_RUNNING,
-};
-
-struct control_start_ctx {
-	enum control_start_state start_state;
-	bool start_cancel_requested;
-};
-
-static bool control_request_start_mock(struct control_start_ctx *ctx)
-{
-	if (ctx->start_state != CTRL_START_IDLE) {
-		return false;
-	}
-	ctx->start_state = CTRL_START_COUNTDOWN;
-	ctx->start_cancel_requested = false;
-	return true;
-}
-
-static void control_cancel_start_request_mock(struct control_start_ctx *ctx)
-{
-	if (ctx->start_state == CTRL_START_COUNTDOWN) {
-		ctx->start_cancel_requested = true;
-		ctx->start_state = CTRL_START_IDLE;
-	}
-}
-
-static bool control_finalize_countdown_mock(struct control_start_ctx *ctx)
-{
-	if (ctx->start_state == CTRL_START_COUNTDOWN &&
-	    !ctx->start_cancel_requested) {
-		ctx->start_state = CTRL_START_RUNNING;
-		return true;
-	}
-	return false;
-}
-
-static bool control_thread_should_send_idle_mock(enum control_start_state st,
-						 bool monitor_mode,
-						 bool drv_active)
-{
-	if (st == CTRL_START_COUNTDOWN) {
-		return false; /* countdown owner is control_cmd_start() */
-	}
-	if (monitor_mode && st != CTRL_START_RUNNING) {
-		return false;
-	}
-	if (st == CTRL_START_RUNNING && !drv_active) {
-		return false;
-	}
-	if (drv_active) {
-		return false;
-	}
-	return true;
-}
-
-TEST(test_start_stop_race_cancel_wins)
-{
-	struct control_start_ctx c = {0};
-	ASSERT_TRUE(control_request_start_mock(&c));
-	ASSERT_EQ(c.start_state, CTRL_START_COUNTDOWN);
-	control_cancel_start_request_mock(&c);
-	ASSERT_FALSE(control_finalize_countdown_mock(&c));
-	ASSERT_EQ(c.start_state, CTRL_START_IDLE);
-}
-
-TEST(test_start_dedup_rejects_second_start)
-{
-	struct control_start_ctx c = {0};
-	ASSERT_TRUE(control_request_start_mock(&c));
-	ASSERT_FALSE(control_request_start_mock(&c));
-	ASSERT_EQ(c.start_state, CTRL_START_COUNTDOWN);
-}
-
-TEST(test_start_finalize_moves_to_running)
-{
-	struct control_start_ctx c = {0};
-	ASSERT_TRUE(control_request_start_mock(&c));
-	ASSERT_TRUE(control_finalize_countdown_mock(&c));
-	ASSERT_EQ(c.start_state, CTRL_START_RUNNING);
-}
-
-TEST(test_start_dedup_rejects_when_running)
-{
-	struct control_start_ctx c = {0};
-	ASSERT_TRUE(control_request_start_mock(&c));
-	ASSERT_TRUE(control_finalize_countdown_mock(&c));
-	ASSERT_FALSE(control_request_start_mock(&c));
-	ASSERT_EQ(c.start_state, CTRL_START_RUNNING);
-}
-
-TEST(test_countdown_disables_idle_path)
-{
-	ASSERT_FALSE(control_thread_should_send_idle_mock(CTRL_START_COUNTDOWN, false, false));
-	ASSERT_TRUE(control_thread_should_send_idle_mock(CTRL_START_IDLE, false, false));
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════
- * Tests: parse_set_pair — STL key
- * ═══════════════════════════════════════════════════════════════════════════ */
-
-TEST(test_parse_stl_normal)
-{
-	cfg.stall_thresh = 0;
-	ASSERT_TRUE(parse_set_pair("STL=50"));
-	ASSERT_EQ(cfg.stall_thresh, 50);
-}
-
-TEST(test_parse_stl_zero_disables)
-{
-	cfg.stall_thresh = 50;
-	ASSERT_TRUE(parse_set_pair("STL=0"));
-	ASSERT_EQ(cfg.stall_thresh, 0);
-}
-
-TEST(test_parse_stl_clamp_negative)
-{
-	cfg.stall_thresh = 50;
-	ASSERT_TRUE(parse_set_pair("STL=-1"));
-	ASSERT_EQ(cfg.stall_thresh, 0);
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════
- * Tests: stuck/stall detection logic
- *
- * Extracted decision logic from control.c work() — pure function form.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 struct detect_result {
@@ -1016,17 +679,12 @@ TEST(test_wifi_parse_ip_zeroes)
 
 int main(void)
 {
-	printf("=== umbreon_zephyr unit tests ===\n\n");
-
-	printf("[cyc_delta_us]\n");
 	RUN_TEST(test_cyc_delta_normal);
 	RUN_TEST(test_cyc_delta_larger);
 	RUN_TEST(test_cyc_delta_wraparound);
 	RUN_TEST(test_cyc_delta_wraparound_large);
 	RUN_TEST(test_cyc_delta_zero);
 	RUN_TEST(test_cyc_delta_one_ms);
-
-	printf("\n[map_val]\n");
 	RUN_TEST(test_map_midpoint);
 	RUN_TEST(test_map_min_boundary);
 	RUN_TEST(test_map_max_boundary);
@@ -1034,28 +692,6 @@ int main(void)
 	RUN_TEST(test_map_negative_input);
 	RUN_TEST(test_map_servo_realistic);
 	RUN_TEST(test_map_esc_forward);
-
-	printf("\n[parse_set_pair]\n");
-	RUN_TEST(test_parse_valid_int);
-	RUN_TEST(test_parse_valid_float);
-	RUN_TEST(test_parse_valid_bool);
-	RUN_TEST(test_parse_no_equals);
-	RUN_TEST(test_parse_empty_key);
-	RUN_TEST(test_parse_key_too_long);
-	RUN_TEST(test_parse_unknown_key);
-	RUN_TEST(test_parse_clamp_lms_zero);
-	RUN_TEST(test_parse_clamp_lms_negative);
-	RUN_TEST(test_parse_clamp_enh_zero);
-	RUN_TEST(test_parse_clamp_fod_too_low);
-	RUN_TEST(test_parse_clamp_fod_too_high);
-	RUN_TEST(test_parse_clamp_esc_range);
-	RUN_TEST(test_parse_clamp_servo_range);
-	RUN_TEST(test_parse_normal_values);
-	RUN_TEST(test_parse_tgf_normal);
-	RUN_TEST(test_parse_tgf_clamp_low);
-	RUN_TEST(test_parse_tgf_clamp_high);
-
-	printf("\n[speed_formula]\n");
 	RUN_TEST(test_speed_stationary);
 	RUN_TEST(test_speed_zero_interval);
 	RUN_TEST(test_speed_zero_encoder_holes);
@@ -1063,27 +699,11 @@ int main(void)
 	RUN_TEST(test_speed_known_value);
 	RUN_TEST(test_speed_fast);
 	RUN_TEST(test_speed_very_slow);
-
-	printf("\n[tach_filter]\n");
 	RUN_TEST(test_tach_filter_rejects_below_threshold);
 	RUN_TEST(test_tach_filter_accepts_at_threshold);
 	RUN_TEST(test_tach_filter_accepts_above_threshold);
 	RUN_TEST(test_tach_filter_clamp_low);
 	RUN_TEST(test_tach_filter_clamp_high);
-
-	printf("\n[run_start_state]\n");
-	RUN_TEST(test_start_stop_race_cancel_wins);
-	RUN_TEST(test_start_dedup_rejects_second_start);
-	RUN_TEST(test_start_finalize_moves_to_running);
-	RUN_TEST(test_start_dedup_rejects_when_running);
-	RUN_TEST(test_countdown_disables_idle_path);
-
-	printf("\n[parse_set_pair — STL]\n");
-	RUN_TEST(test_parse_stl_normal);
-	RUN_TEST(test_parse_stl_zero_disables);
-	RUN_TEST(test_parse_stl_clamp_negative);
-
-	printf("\n[stuck_stall_detect]\n");
 	RUN_TEST(test_stall_no_trigger_when_moving);
 	RUN_TEST(test_wall_hit_increments_even_with_tach_noise);
 	RUN_TEST(test_wall_hit_triggers_even_with_tach_noise);
@@ -1094,8 +714,6 @@ int main(void)
 	RUN_TEST(test_stall_disabled_when_zero);
 	RUN_TEST(test_stall_resets_on_speed_recovery);
 	RUN_TEST(test_stuck_sensor_confirmed_still_works);
-
-	printf("\n[parse_wifi_status_line]\n");
 	RUN_TEST(test_wifi_parse_mode_sta);
 	RUN_TEST(test_wifi_parse_mode_ap);
 	RUN_TEST(test_wifi_parse_rssi_negative);
@@ -1103,29 +721,20 @@ int main(void)
 	RUN_TEST(test_wifi_parse_status_ready);
 	RUN_TEST(test_wifi_parse_status_other);
 	RUN_TEST(test_wifi_parse_unknown_key_ignored);
-
-	printf("\n[rssi_to_bars]\n");
 	RUN_TEST(test_rssi_bars_excellent);
 	RUN_TEST(test_rssi_bars_good);
 	RUN_TEST(test_rssi_bars_fair);
 	RUN_TEST(test_rssi_bars_poor);
 	RUN_TEST(test_rssi_bars_none);
-
-	printf("\n[wifi_cipher]\n");
 	RUN_TEST(test_cipher_xor_roundtrip);
 	RUN_TEST(test_cipher_hex_encode_decode_roundtrip);
 	RUN_TEST(test_cipher_full_cycle);
-
-	printf("\n[parse_wifi_status_line — SSID+IP]\n");
-	RUN_TEST(test_wifi_parse_ssid_cipher_roundtrip);
-	RUN_TEST(test_wifi_parse_ip);
-	RUN_TEST(test_wifi_parse_ip_zeroes);
-
-	printf("\n--- IMU accessor ---\n");
 	RUN_TEST(test_imu_gyro_bias_zero);
 	RUN_TEST(test_imu_gyro_bias_negative);
 	RUN_TEST(test_imu_accel_bias_zero);
 	RUN_TEST(test_imu_accel_bias_values);
-
+	RUN_TEST(test_wifi_parse_ssid_cipher_roundtrip);
+	RUN_TEST(test_wifi_parse_ip);
+	RUN_TEST(test_wifi_parse_ip_zeroes);
 	TEST_SUMMARY();
 }

@@ -1,0 +1,21 @@
+/*
+ * Umbreon on Raspberry Pi Pico 2W (RP2350A + CYW43439).
+ *
+ * Car wiring matches Pico 2. GP23, GP24, GP25 and GP29 belong to the
+ * onboard radio. That radio stays disabled: the car Wi-Fi bridge is
+ * still the ESP8266 on UART1. The Pico 2W user LED is WL_GPIO0 on the
+ * CYW43439, so this build has no led0 and the heartbeat LED stays off.
+ */
+#include "umbreon_rp2350.dtsi"
+
+&pio0 {
+	status = "disabled";
+};
+
+&pio0_spi0 {
+	status = "disabled";
+
+	airoc-wifi@0 {
+		status = "disabled";
+	};
+};

@@ -90,16 +90,23 @@ jobs:
           west update --narrow -o=--depth=1
           python3 -m pip install -r zephyr/scripts/requirements.txt
 
-      - name: Build firmware
+      - name: Build firmware (Pico 2)
         run: |
           set -euo pipefail
           west build -b rpi_pico2/rp2350a/m33 -d app/build --pristine always app
+
+      - name: Build firmware (Pico 2W)
+        run: |
+          set -euo pipefail
+          west build -b rpi_pico2/rp2350a/m33/w -d app/build-pico2w --pristine always app
 
       - name: Upload UF2
         uses: actions/upload-artifact@v4
         with:
           name: firmware
-          path: app/build/zephyr/zephyr.uf2
+          path: |
+            app/build/zephyr/zephyr.uf2
+            app/build-pico2w/zephyr/zephyr.uf2
 
   # Zephyr ztest (native_sim)
   test-ztest:

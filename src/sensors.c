@@ -3,13 +3,17 @@
  *
  * Uses the enhanced VL53L0X driver (out-of-tree module) which supports
  * continuous back-to-back measurement mode via standard Zephyr sensor API.
- * Non-blocking reads (~1 ms/sensor instead of ~33 ms in single-shot).
+ * A dedicated thread reads ready samples; consumers only copy snapshots.
  *
  * Sensor order: [Hard-Right, Front-Right, Right, Left, Front-Left, Hard-Left]
  */
 
 #include "sensors.h"
 #include "settings.h"
+#include "debug_trace.h"
+#include "failsafe.h"
+#include "fault_inject.h"
+#include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
@@ -37,23 +41,38 @@ LOG_MODULE_REGISTER(sensors, LOG_LEVEL_INF);
 
 static int distances[SENSOR_COUNT]; /* cm×10 */
 static int online_count;
-static volatile bool recovery_requested;
+static bool recovery_requested;
+
+
+/* Driver/working state belongs to operation_mutex. Publish complete copies
+ * under snapshot_mutex; lock order operation -> snapshot, never reversed. */
+static K_MUTEX_DEFINE(operation_mutex);
+static K_MUTEX_DEFINE(snapshot_mutex);
+static struct sensors_snapshot working;
+static struct sensors_snapshot published;
+#if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
+static K_THREAD_STACK_DEFINE(acquisition_stack, CONFIG_APP_SENSOR_STACK_SIZE);
+static struct k_thread acquisition_thread_data;
+static void acquisition_thread(void *, void *, void *);
+#endif
+static void publish_snapshot(void);
+
+#if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
 static int64_t last_i2c_scan_ms;
 static const uint8_t vl53_i2c_addrs[SENSOR_COUNT] = {
 	0x30, 0x31, 0x32, 0x33, 0x34, 0x35,
 };
 
-#if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
 /* ─── Device handles ──────────────────────────────────────────────────────── */
 static const struct device *vl53_devs[SENSOR_COUNT];
 static bool vl53_valid[SENSOR_COUNT];
+static bool vl53_reported[SENSOR_COUNT]; /* last online state sent as $EV */
 static int64_t vl53_last_ok_ms[SENSOR_COUNT];
 static int64_t vl53_last_restart_ms[SENSOR_COUNT];
 static int64_t vl53_oor_since_ms[SENSOR_COUNT];
 static uint16_t vl53_restarts[SENSOR_COUNT];
 static uint8_t vl53_error_count[SENSOR_COUNT];
 
-extern void wdt_feed_kick(void);
 
 static void configure_i2c1_speed(const struct device *i2c1)
 {
@@ -63,12 +82,9 @@ static void configure_i2c1_speed(const struct device *i2c1)
 	if (CONFIG_APP_VL53_I2C_BITRATE <= 100000) {
 		speed = I2C_SPEED_STANDARD;
 		actual_hz = 100000;
-	} else if (CONFIG_APP_VL53_I2C_BITRATE <= 400000) {
+	} else {
 		speed = I2C_SPEED_FAST;
 		actual_hz = 400000;
-	} else {
-		speed = I2C_SPEED_FAST_PLUS;
-		actual_hz = 1000000;
 	}
 
 	int rc = i2c_configure(i2c1, I2C_SPEED_SET(speed));
@@ -84,12 +100,17 @@ static void configure_i2c1_speed(const struct device *i2c1)
 #define VL53_DEV(idx, label) \
 	vl53_devs[idx] = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(label))
 
+/* Caller holds operation_mutex; emits per-sensor online transitions only. */
 static void recalc_online_count(void)
 {
 	online_count = 0;
 	for (int i = 0; i < SENSOR_COUNT; i++) {
 		if (vl53_valid[i]) {
 			online_count++;
+		}
+		if (vl53_valid[i] != vl53_reported[i]) {
+			vl53_reported[i] = vl53_valid[i];
+			dbg_ev(vl53_valid[i] ? "SNS_ON" : "SNS_OFF", "idx=%d", i);
 		}
 	}
 }
@@ -102,7 +123,14 @@ static int configure_continuous(int i)
 				 &val);
 	if (rc != 0) {
 		LOG_WRN("VL53L0X[%d] profile set failed: %d", i, rc);
+		return rc;
 	}
+
+	rc = sensor_attr_get(vl53_devs[i], SENSOR_CHAN_DISTANCE,
+		(enum sensor_attribute)SENSOR_ATTR_VL53L0X_TIMING_BUDGET, &val);
+	if (rc != 0 || val.val1 <= 0)
+		return rc != 0 ? rc : -EIO;
+	working.sample[i].timing_budget_us = (uint32_t)val.val1;
 
 	val.val1 = VL53L0X_MODE_CONTINUOUS;
 	rc = sensor_attr_set(vl53_devs[i], SENSOR_CHAN_DISTANCE,
@@ -130,10 +158,12 @@ static bool restart_one(int i, const char *reason, bool force)
 	LOG_WRN("VL53L0X[%d] restarting (%s)", i, reason);
 
 	struct sensor_value val = { 0 };
-	int rc = sensor_attr_set(vl53_devs[i], SENSOR_CHAN_DISTANCE,
+	/* $FI:TOF=i,off: a dead device also fails its restart. */
+	int rc = fault_inject_tof_dead(i) ? -EIO :
+		 sensor_attr_set(vl53_devs[i], SENSOR_CHAN_DISTANCE,
 				 (enum sensor_attribute)SENSOR_ATTR_VL53L0X_RESTART,
 				 &val);
-	wdt_feed_kick();
+	wdt_feed_from_control(); /* interim, see recover_all_locked() */
 	if (rc == 0) {
 		rc = configure_continuous(i);
 	}
@@ -160,6 +190,11 @@ static bool restart_one(int i, const char *reason, bool force)
 
 void sensors_init(void)
 {
+	k_mutex_lock(&operation_mutex, K_FOREVER);
+	memset(&working, 0, sizeof(working));
+	working.min_scan_us = UINT32_MAX;
+	working.last_scan_ms = k_uptime_get();
+	recovery_requested = false;
 #if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
 	/* Try I2C bus recovery before initializing sensors */
 	const struct device *i2c1 = DEVICE_DT_GET(DT_NODELABEL(i2c1));
@@ -215,7 +250,6 @@ void sensors_init(void)
 		/* First fetch triggers lazy init: XSHUT release, address reconfig,
 		 * DataInit, StaticInit, calibration (~50 ms per sensor). */
 		int rc = sensor_sample_fetch(vl53_devs[i]);
-		wdt_feed_kick();
 		if (rc != 0) {
 			LOG_WRN("VL53L0X[%d] init fetch failed: %d", i, rc);
 			vl53_valid[i] = false;
@@ -234,12 +268,23 @@ void sensors_init(void)
 	}
 
 	LOG_INF("VL53L0X: %d/%d continuous mode", cont_count, online_count);
+	memcpy(vl53_reported, vl53_valid, sizeof(vl53_reported)); /* boot baseline */
 #else
 	online_count = 0;
 	for (int i = 0; i < SENSOR_COUNT; i++) {
 		distances[i] = 9999;
 	}
 	LOG_WRN("VL53 disabled by devicetree overlay (HIL no-sensors mode)");
+#endif
+	publish_snapshot();
+	k_mutex_unlock(&operation_mutex);
+#if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
+	/* Priority 3: below manual timeout (1) and default control (2).
+	 * No transport, actuator access, or recovery is initiated by this worker. */
+	k_thread_create(&acquisition_thread_data, acquisition_stack,
+		K_THREAD_STACK_SIZEOF(acquisition_stack), acquisition_thread,
+		NULL, NULL, NULL, 3, 0, K_NO_WAIT);
+	k_thread_name_set(&acquisition_thread_data, "tof_acquisition");
 #endif
 }
 
@@ -324,43 +369,67 @@ static void check_semantic_health(void)
 		}
 	}
 
-	if (bad >= SENSOR_OOR_MIN_BAD && good >= SENSOR_OOR_MIN_GOOD) {
+	if (!recovery_requested && bad >= SENSOR_OOR_MIN_BAD && good >= SENSOR_OOR_MIN_GOOD) {
 		LOG_WRN("VL53L0X semantic recovery requested: bad_oor=%d good=%d",
 			bad, good);
 		recovery_requested = true;
 	}
 }
 
+static void record_sample_failure(int i, int rc)
+{
+	struct sensor_sample_info *sample = &working.sample[i];
+	if (rc == -EAGAIN) {
+		sample->not_ready++;
+	} else {
+		sample->errors++;
+		if (vl53_error_count[i] < UINT8_MAX)
+			vl53_error_count[i]++;
+	}
+	if (k_uptime_get() - vl53_last_ok_ms[i] > SENSOR_STALE_MS ||
+	    vl53_error_count[i] >= 8)
+		recovery_requested = true;
+}
+
 static void poll_one(int i)
 {
+	struct sensor_sample_info *sample = &working.sample[i];
 	if (!vl53_valid[i]) {
 		distances[i] = 9999;
 		recovery_requested = true;
 		return;
 	}
 
-	int rc = sensor_sample_fetch(vl53_devs[i]);
+	sample->attempts++;
+	/* $FI:TOF=i,off: no fresh sample, as from an unresponsive device. */
+	int rc = fault_inject_tof_dead(i) ? -EIO : sensor_sample_fetch(vl53_devs[i]);
 	if (rc != 0) {
-		int64_t age_ms = k_uptime_get() - vl53_last_ok_ms[i];
-		if (rc != -EAGAIN && vl53_error_count[i] < UINT8_MAX) {
-			vl53_error_count[i]++;
-		}
-		if (age_ms > SENSOR_STALE_MS || vl53_error_count[i] >= 8) {
-			recovery_requested = true;
-		}
+		record_sample_failure(i, rc);
 		return; /* -EAGAIN (no new data) or error: keep previous value */
 	}
 
 	struct sensor_value val;
 	rc = sensor_channel_get(vl53_devs[i], SENSOR_CHAN_DISTANCE, &val);
 	if (rc != 0) {
-		if (vl53_error_count[i] < UINT8_MAX) {
-			vl53_error_count[i]++;
-		}
+		record_sample_failure(i, rc);
 		return;
 	}
 
-	vl53_last_ok_ms[i] = k_uptime_get();
+	struct sensor_value status;
+	rc = sensor_channel_get(vl53_devs[i],
+		(enum sensor_channel)SENSOR_CHAN_VL53L0X_RANGE_STATUS, &status);
+	if (rc != 0) {
+		record_sample_failure(i, rc);
+		return;
+	}
+	sample->range_status = (uint8_t)status.val1;
+	if (status.val1 != 0)
+		sample->invalid_range++;
+	/* Keep existing distance/sentinel policy; status reports optical quality. */
+	sample->last_read_ms = k_uptime_get();
+	sample->sequence++;
+	sample->available = true;
+	vl53_last_ok_ms[i] = sample->last_read_ms;
 	vl53_error_count[i] = 0;
 
 	/* Convert meters.microns to mm (== cm×10) */
@@ -369,43 +438,86 @@ static void poll_one(int i)
 }
 #endif
 
-int *sensors_poll(void)
-{
 #if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
-	for (int i = 0; i < SENSOR_COUNT; i++) {
+/* Runs in acquisition thread; tests exercise this production step with fake I/O. */
+static void acquire_once(void)
+{
+	int64_t before_lock = k_uptime_get();
+	k_mutex_lock(&operation_mutex, K_FOREVER);
+	working.max_wait_ms = MAX(working.max_wait_ms, k_uptime_get() - before_lock);
+	uint32_t started = k_cycle_get_32();
+	for (int i = 0; i < SENSOR_COUNT; i++)
 		poll_one(i);
-	}
 	check_semantic_health();
 	check_i2c_health();
-#endif
-	return distances;
+	uint32_t elapsed = (uint32_t)k_cyc_to_us_floor64(
+		(uint32_t)(k_cycle_get_32() - started));
+	working.last_scan_ms = k_uptime_get();
+	working.scans++;
+	working.last_scan_us = elapsed;
+	working.min_scan_us = MIN(working.min_scan_us, elapsed);
+	working.max_scan_us = MAX(working.max_scan_us, elapsed);
+	working.total_scan_us += elapsed;
+	if (elapsed >= CONFIG_APP_SENSOR_POLL_INTERVAL_MS * 1000U)
+		working.overruns++;
+	static const uint32_t limits[] = {500, 1000, 2000, 5000, 10000, 20000, 50000};
+	unsigned bin = 0;
+	while (bin < SENSOR_SCAN_HIST_BINS - 1 && elapsed > limits[bin])
+		bin++;
+	working.scan_hist[bin]++;
+	publish_snapshot();
+	k_mutex_unlock(&operation_mutex);
 }
 
-int *sensors_poll_mask(uint8_t mask)
+static int64_t acquisition_delay_ms(int64_t started, int64_t finished)
 {
-#if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
-	for (int i = 0; i < SENSOR_COUNT; i++) {
-		if (mask & BIT(i)) {
-			poll_one(i);
-		}
-	}
-#else
-	ARG_UNUSED(mask);
-#endif
-	return distances;
+	/* No catch-up bursts after I2C stalls or recovery. Always yield at least 1 ms. */
+	return MAX(1, CONFIG_APP_SENSOR_POLL_INTERVAL_MS - (finished - started));
 }
+
+static void acquisition_thread(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+	for (;;) {
+		int64_t started = k_uptime_get();
+		acquire_once();
+		k_msleep(acquisition_delay_ms(started, k_uptime_get()));
+	}
+}
+#endif
 
 int sensors_online_count(void)
 {
-	return online_count;
+	k_mutex_lock(&snapshot_mutex, K_FOREVER);
+	int count = published.online;
+	k_mutex_unlock(&snapshot_mutex);
+	return count;
 }
 
 bool sensors_recovery_needed(void)
 {
-	return recovery_requested;
+	k_mutex_lock(&snapshot_mutex, K_FOREVER);
+	/* Control must detect a blocked/starved acquisition worker independently.
+	 * HIL has no ToF devices and deliberately does not request recovery. */
+	bool requested = published.recovery;
+#if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
+	requested |= !published.recovering &&
+		(published.online < SENSOR_COUNT ||
+		 k_uptime_get() - published.last_scan_ms > SENSOR_STALE_MS);
+#endif
+	k_mutex_unlock(&snapshot_mutex);
+	return requested;
 }
 
-bool sensors_recover_all(void)
+/* Runs on the control thread for 1-2 s (6 restarts + settle passes, up to 3
+ * attempts). Interim until UMB-5 moves recovery off the control thread: feed
+ * the watchdog between steps. wdt_feed_from_control() refuses any other
+ * thread, so this cannot hide a hang elsewhere. Each single step (one sensor
+ * restart, one 40 ms settle pass) must stay well below
+ * CONFIG_APP_WDT_TIMEOUT_MS. */
+static bool recover_all_locked(void)
 {
 #if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
 	recovery_requested = false;
@@ -424,7 +536,7 @@ bool sensors_recover_all(void)
 			if (!restart_one(i, "array_recovery", true)) {
 				ok = false;
 			}
-			wdt_feed_kick();
+			wdt_feed_from_control();
 		}
 
 		for (int pass = 0; pass < 3; pass++) {
@@ -432,7 +544,7 @@ bool sensors_recover_all(void)
 			for (int i = 0; i < SENSOR_COUNT; i++) {
 				poll_one(i);
 			}
-			wdt_feed_kick();
+			wdt_feed_from_control();
 		}
 
 		recalc_online_count();
@@ -440,7 +552,7 @@ bool sensors_recover_all(void)
 			return true;
 		}
 
-		wdt_feed_kick();
+		wdt_feed_from_control();
 		k_msleep(100);
 	}
 
@@ -452,23 +564,54 @@ bool sensors_recover_all(void)
 #endif
 }
 
+static void publish_snapshot(void)
+{
+	uint32_t total = 0;
+#if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
+	for (int i = 0; i < SENSOR_COUNT; i++)
+		total += vl53_restarts[i];
+#endif
+	k_mutex_lock(&snapshot_mutex, K_FOREVER);
+	memcpy(working.distances, distances, sizeof(distances));
+	working.online = online_count;
+	working.recovery = recovery_requested;
+	working.restarts = total;
+	published = working;
+	k_mutex_unlock(&snapshot_mutex);
+}
+
+bool sensors_recover_all(void)
+{
+	k_mutex_lock(&operation_mutex, K_FOREVER);
+	working.recovering = true;
+	for (int i = 0; i < SENSOR_COUNT; i++) {
+		working.sample[i].available = false;
+		working.sample[i].timing_budget_us = 0;
+	}
+	publish_snapshot();
+	bool ok = recover_all_locked();
+	working.recovering = false;
+	working.last_scan_ms = k_uptime_get();
+	publish_snapshot();
+	k_mutex_unlock(&operation_mutex);
+	return ok;
+}
+
 uint32_t sensors_restart_count(void)
 {
-#if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
-	uint32_t total = 0;
-	for (int i = 0; i < SENSOR_COUNT; i++) {
-		total += vl53_restarts[i];
-	}
-	return total;
-#else
-	return 0;
-#endif
+	k_mutex_lock(&snapshot_mutex, K_FOREVER);
+	uint32_t count = published.restarts;
+	k_mutex_unlock(&snapshot_mutex);
+	return count;
 }
 
 uint8_t sensors_i2c_scan_mask(void)
 {
 #if CONFIG_DT_HAS_ST_VL53L0X_ENABLED
-	return i2c_scan_mask_raw();
+	k_mutex_lock(&operation_mutex, K_FOREVER);
+	uint8_t mask = i2c_scan_mask_raw();
+	k_mutex_unlock(&operation_mutex);
+	return mask;
 #else
 	return 0;
 #endif
@@ -479,7 +622,20 @@ int sensors_i2c_scan_count(void)
 	return POPCOUNT(sensors_i2c_scan_mask());
 }
 
-const int *sensors_get_distances(void)
+void sensors_get_distances(int out[SENSOR_COUNT])
 {
-	return distances;
+	if (!out)
+		return;
+	k_mutex_lock(&snapshot_mutex, K_FOREVER);
+	memcpy(out, published.distances, sizeof(published.distances));
+	k_mutex_unlock(&snapshot_mutex);
+}
+
+void sensors_get_snapshot(struct sensors_snapshot *out)
+{
+	if (!out)
+		return;
+	k_mutex_lock(&snapshot_mutex, K_FOREVER);
+	*out = published;
+	k_mutex_unlock(&snapshot_mutex);
 }

@@ -20,6 +20,8 @@
 
 void screen_info_draw(const struct ui_state *st)
 {
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
 	char lines[INFO_MAX_LINES][22];
 	int count = 0;
 

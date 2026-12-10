@@ -6,6 +6,7 @@
  */
 
 #include "settings.h"
+#include "tachometer.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/flash.h>
@@ -27,7 +28,8 @@ LOG_MODULE_REGISTER(settings, LOG_LEVEL_INF);
 #define NVS_KEY_TRACK_DATA 3
 
 #define SETTINGS_MAGIC     0x554D4252  /* "UMBR" */
-#define SETTINGS_VERSION   13
+#define SETTINGS_VERSION   14
+#define SETTINGS_VERSION_V13 13
 #define SETTINGS_VERSION_V12 12
 #define SETTINGS_VERSION_V11 11
 #define SETTINGS_VERSION_V10 10
@@ -36,6 +38,10 @@ static struct nvs_fs nvs;
 static bool nvs_ready;
 
 /* ─── NVS storage structure (packed for flash) ────────────────────────────── */
+/* v14 stores the servo points (0..180) as uint8_t. v10..v13 declared them
+ * int8_t, but every record holds the same byte, so all versions read them as
+ * uint8_t: a v13 "150" (0x96) loads as 150, not -106 (UMB-8). v13 and v14
+ * share this exact layout and differ only in the version byte. */
 struct __attribute__((packed)) nvs_settings {
 	uint32_t magic;
 	uint8_t  version;
@@ -49,9 +55,9 @@ struct __attribute__((packed)) nvs_settings {
 	int16_t  min_speed;
 	int16_t  max_speed;
 	int16_t  min_bspeed;
-	int8_t   min_point;
-	int8_t   max_point;
-	int8_t   neutral_point;
+	uint8_t  min_point;
+	uint8_t  max_point;
+	uint8_t  neutral_point;
 	int16_t  encoder_holes;
 	float    wheel_diam_m;
 	int16_t  loop_ms;
@@ -105,9 +111,9 @@ struct __attribute__((packed)) nvs_settings_v12 {
 	int16_t  min_speed;
 	int16_t  max_speed;
 	int16_t  min_bspeed;
-	int8_t   min_point;
-	int8_t   max_point;
-	int8_t   neutral_point;
+	uint8_t  min_point;
+	uint8_t  max_point;
+	uint8_t  neutral_point;
 	int16_t  encoder_holes;
 	float    wheel_diam_m;
 	int16_t  loop_ms;
@@ -154,9 +160,9 @@ struct __attribute__((packed)) nvs_settings_v11 {
 	int16_t  min_speed;
 	int16_t  max_speed;
 	int16_t  min_bspeed;
-	int8_t   min_point;
-	int8_t   max_point;
-	int8_t   neutral_point;
+	uint8_t  min_point;
+	uint8_t  max_point;
+	uint8_t  neutral_point;
 	int16_t  encoder_holes;
 	float    wheel_diam_m;
 	int16_t  loop_ms;
@@ -201,9 +207,9 @@ struct __attribute__((packed)) nvs_settings_v10 {
 	int16_t  min_speed;
 	int16_t  max_speed;
 	int16_t  min_bspeed;
-	int8_t   min_point;
-	int8_t   max_point;
-	int8_t   neutral_point;
+	uint8_t  min_point;
+	uint8_t  max_point;
+	uint8_t  neutral_point;
 	int16_t  encoder_holes;
 	float    wheel_diam_m;
 	int16_t  loop_ms;
@@ -229,68 +235,10 @@ struct __attribute__((packed)) nvs_settings_v10 {
 };
 
 /* ─── Global configuration ────────────────────────────────────────────────── */
-struct car_settings cfg;
+static struct car_settings cfg;
 static K_MUTEX_DEFINE(cfg_mutex);
 
 /* ─── Defaults ────────────────────────────────────────────────────────────── */
-static void set_defaults(void)
-{
-	cfg.front_obstacle_dist = DEFAULT_FOD;
-	cfg.side_open_dist      = DEFAULT_SOD;
-	cfg.all_close_dist      = DEFAULT_ACD;
-	cfg.close_front_dist    = DEFAULT_CFD;
-	/* PID from $TEST:pidtune logs (2026-03-26): runs 2–3 where best=1 had real τ;
-	 * PI rows averaged (66.21/264.86 and 66.64/222.13); KD from run-3 IMC (4.16).
-	 * Skipped run-1 best=2 (τ floor 0.05 s → unrealistic KI). Re-tune after hardware change. */
-	cfg.pid_kp   = 66.4f;
-	cfg.pid_ki   = 243.5f;
-	cfg.pid_kd   = 4.16f;
-	cfg.min_speed   = 1540;
-	cfg.max_speed   = 1600;
-	cfg.min_bspeed  = 1460;
-	cfg.min_point     = 60;
-	cfg.max_point     = 120;
-	cfg.neutral_point = 90;
-	cfg.encoder_holes = 2;
-	cfg.wheel_diam_m  = 0.060f;
-	cfg.loop_ms       = 40;
-	/* Cruise targets (m/s): safe bench/track defaults, not race pace */
-	cfg.spd_clear     = 0.48f;
-	cfg.spd_blocked   = 0.32f;
-	cfg.spd_slew      = 0.85f;
-	cfg.kick_pct      = 18.0f;
-	cfg.kick_ms       = 300;
-	cfg.corner_kick_us = 30;
-	cfg.coe_clear     = 0.28f;
-	cfg.coe_blocked   = 0.65f;
-	cfg.wrong_dir_deg = 120.0f;
-	cfg.race_cw       = true;
-	cfg.stuck_thresh  = 8;
-	cfg.stall_thresh  = 50;
-	cfg.reverse_brake_cmd = -250;
-	cfg.reverse_drive_cmd = -380;
-	cfg.reverse_brake_ms = 650;
-	cfg.reverse_drive_ms = 2600;
-	cfg.long_reverse_brake_ms = 1100;
-	cfg.long_reverse_drive_ms = 2400;
-	cfg.long_forward_speed_cap = 0.18f;
-	cfg.long_forward_ms = 550;
-	cfg.wrong_detect_mode = WRONG_DETECT_IMU;
-	cfg.wrong_maneuver_mode = WRONG_MANEUVER_LONG;
-	cfg.wrong_sensor_thresh = -20.0f;
-	cfg.burst_stop_ms = 100;
-	cfg.burst_pre_steer_ms = 20;
-	cfg.burst_forward_speed = 2.5f;
-	cfg.burst_forward_ms = 900;
-	cfg.imu_rotate    = true;
-	cfg.servo_reverse = false;
-	cfg.calibrated    = false;
-	cfg.bat_enabled    = false;
-	cfg.bat_multiplier = 4.85f;
-	cfg.bat_low        = 6.0f;
-	cfg.tach_glitch_filter_us = 500;
-}
-
 static void sanitize_cfg(void)
 {
 	cfg.front_obstacle_dist = CLAMP(cfg.front_obstacle_dist, 10, MAX_SENSOR_RANGE);
@@ -298,16 +246,17 @@ static void sanitize_cfg(void)
 	cfg.all_close_dist = CLAMP(cfg.all_close_dist, 10, MAX_SENSOR_RANGE);
 	cfg.close_front_dist = CLAMP(cfg.close_front_dist, 10, MAX_SENSOR_RANGE);
 
-	cfg.min_speed = CLAMP(cfg.min_speed, 1000, 2000);
-	cfg.max_speed = CLAMP(cfg.max_speed, 1000, 2000);
-	cfg.min_bspeed = CLAMP(cfg.min_bspeed, 1000, 2000);
+	cfg.min_speed = CLAMP(cfg.min_speed, 1500, 2000);
+	cfg.max_speed = CLAMP(cfg.max_speed, 1500, 2000);
+	cfg.min_bspeed = CLAMP(cfg.min_bspeed, 1000, 1500);
 	if (cfg.max_speed < cfg.min_speed) {
 		cfg.max_speed = cfg.min_speed;
 	}
 
 	cfg.min_point = CLAMP(cfg.min_point, 0, 180);
 	cfg.max_point = CLAMP(cfg.max_point, 0, 180);
-	cfg.neutral_point = CLAMP(cfg.neutral_point, 0, 180);
+	cfg.max_point = MAX(cfg.max_point, cfg.min_point);
+	cfg.neutral_point = CLAMP(cfg.neutral_point, cfg.min_point, cfg.max_point);
 
 	cfg.encoder_holes = CLAMP(cfg.encoder_holes, 1, 2000);
 	cfg.loop_ms = CLAMP(cfg.loop_ms, 10, 1000);
@@ -425,9 +374,9 @@ static void populate_nvs(struct nvs_settings *s)
 	s->min_speed    = (int16_t)cfg.min_speed;
 	s->max_speed    = (int16_t)cfg.max_speed;
 	s->min_bspeed   = (int16_t)cfg.min_bspeed;
-	s->min_point    = (int8_t)cfg.min_point;
-	s->max_point    = (int8_t)cfg.max_point;
-	s->neutral_point = (int8_t)cfg.neutral_point;
+	s->min_point    = (uint8_t)cfg.min_point;
+	s->max_point    = (uint8_t)cfg.max_point;
+	s->neutral_point = (uint8_t)cfg.neutral_point;
 	s->encoder_holes = (int16_t)cfg.encoder_holes;
 	s->wheel_diam_m  = cfg.wheel_diam_m;
 	s->loop_ms       = (int16_t)cfg.loop_ms;
@@ -669,8 +618,9 @@ static void apply_nvs_v11(const struct nvs_settings_v11 *s)
 void settings_init(void)
 {
 	k_mutex_lock(&cfg_mutex, K_FOREVER);
-	set_defaults();
+	settings_defaults(&cfg);
 	sanitize_cfg();
+	taho_set_glitch_filter_us((uint32_t)cfg.tach_glitch_filter_us);
 	k_mutex_unlock(&cfg_mutex);
 
 	const struct flash_area *fa;
@@ -719,7 +669,8 @@ bool settings_load(void)
 	}
 
 	k_mutex_lock(&cfg_mutex, K_FOREVER);
-	if (len == sizeof(struct nvs_settings) && s->version == SETTINGS_VERSION) {
+	if (len == sizeof(struct nvs_settings) &&
+	    (s->version == SETTINGS_VERSION || s->version == SETTINGS_VERSION_V13)) {
 		if (compute_checksum(s) != s->checksum) {
 			k_mutex_unlock(&cfg_mutex);
 			LOG_WRN("Settings checksum mismatch");
@@ -758,6 +709,7 @@ bool settings_load(void)
 		LOG_WRN("Settings version mismatch");
 		return false;
 	}
+	taho_set_glitch_filter_us((uint32_t)cfg.tach_glitch_filter_us);
 	k_mutex_unlock(&cfg_mutex);
 	LOG_INF("Settings loaded from NVS");
 	return true;
@@ -771,7 +723,6 @@ bool settings_save(void)
 
 	struct nvs_settings s;
 	k_mutex_lock(&cfg_mutex, K_FOREVER);
-	sanitize_cfg();
 	populate_nvs(&s);
 	k_mutex_unlock(&cfg_mutex);
 
@@ -788,20 +739,38 @@ bool settings_save(void)
 void settings_reset(void)
 {
 	k_mutex_lock(&cfg_mutex, K_FOREVER);
-	set_defaults();
+	settings_defaults(&cfg);
 	sanitize_cfg();
+	taho_set_glitch_filter_us((uint32_t)cfg.tach_glitch_filter_us);
 	k_mutex_unlock(&cfg_mutex);
 	LOG_INF("Settings reset to defaults");
 }
 
-void settings_lock(void)
+/* Lock order: cfg -> tachometer atomic filter. Readers get whole copies. */
+bool settings_apply(const char *args)
 {
 	k_mutex_lock(&cfg_mutex, K_FOREVER);
+	struct car_settings candidate = cfg;
+	bool ok = settings_parse(&candidate, args);
+	if (ok) {
+		cfg = candidate;
+		taho_set_glitch_filter_us((uint32_t)cfg.tach_glitch_filter_us);
+	}
+	k_mutex_unlock(&cfg_mutex);
+	return ok;
 }
 
-void settings_unlock(void)
+bool settings_edit(size_t offset, double value)
 {
+	k_mutex_lock(&cfg_mutex, K_FOREVER);
+	struct car_settings candidate = cfg;
+	bool ok = settings_candidate_edit(&candidate, offset, value);
+	if (ok) {
+		cfg = candidate;
+		taho_set_glitch_filter_us((uint32_t)cfg.tach_glitch_filter_us);
+	}
 	k_mutex_unlock(&cfg_mutex);
+	return ok;
 }
 
 void settings_get_copy(struct car_settings *out)

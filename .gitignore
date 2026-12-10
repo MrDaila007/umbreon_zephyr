@@ -18,6 +18,22 @@ tz_web_stall_param.md
 
 # u8g2 source (cloned separately — not tracked in this repo)
 modules/u8g2/
+modules/u8g2
 .claude/
 .vscode/
 docs/superpowers/
+
+# Production translation-unit host tests
+tests/test_settings
+tests/test_sensors
+tests/test_sensing
+tests/test_wifi_status
+tests/test_debug_trace
+tests/test_blackbox
+tests/test_failsafe
+tests/test_tests_guard
+tests/test_fault_inject
+tests/test_fault_inject_off
+tests/test_line_rx
+tests/test_wifi_cmd
+tests/test_wifi_cmd_off

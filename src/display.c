@@ -20,6 +20,7 @@
 #include "battery.h"
 #include "control.h"
 #include "wifi_cmd.h"
+#include "buzzer.h"
 
 #include "screens/screen_dashboard.h"
 #include "screens/screen_menu.h"
@@ -62,18 +63,18 @@ static struct ui_state st;
 
 const struct param_desc params[PARAM_COUNT] = {
 	/* Obstacles (cm×10) */
-	{"FOD", "Front Obs",  PT_INT,   10,  100,   50, 9000, P_OFF(front_obstacle_dist), 1},
-	{"SOD", "Side Open",  PT_INT,   10,  100,   50, 9000, P_OFF(side_open_dist),      1},
-	{"ACD", "All Close",  PT_INT,   10,  100,   50, 9000, P_OFF(all_close_dist),      1},
-	{"CFD", "Close Frt",  PT_INT,   10,  100,   50, 9000, P_OFF(close_front_dist),    1},
+	{"FOD", "Front Obs",  PT_INT,   10,  100,   10, 2000, P_OFF(front_obstacle_dist), 1},
+	{"SOD", "Side Open",  PT_INT,   10,  100,   10, 2000, P_OFF(side_open_dist),      1},
+	{"ACD", "All Close",  PT_INT,   10,  100,   10, 2000, P_OFF(all_close_dist),      1},
+	{"CFD", "Close Frt",  PT_INT,   10,  100,   10, 2000, P_OFF(close_front_dist),    1},
 	/* PID */
 	{"KP",  "PID Kp",     PT_FLOAT, 0.1f, 1.0f, 0, 5000,  P_OFF(pid_kp),             1},
 	{"KI",  "PID Ki",     PT_FLOAT, 0.5f, 5.0f, 0, 10000, P_OFF(pid_ki),             1},
 	{"KD",  "PID Kd",     PT_FLOAT, 0.05f,0.5f, 0, 2000,  P_OFF(pid_kd),             1},
 	/* Speed / ESC (µs) */
-	{"MSP", "Min Spd",    PT_INT,   5,   20,  1000, 2000, P_OFF(min_speed),           1},
-	{"XSP", "Max Spd",    PT_INT,   5,   20,  1000, 2000, P_OFF(max_speed),           1},
-	{"BSP", "Min Bck",    PT_INT,   5,   20,  1000, 2000, P_OFF(min_bspeed),          1},
+	{"MSP", "Min Spd",    PT_INT,   5,   20,  1500, 2000, P_OFF(min_speed),           1},
+	{"XSP", "Max Spd",    PT_INT,   5,   20,  1500, 2000, P_OFF(max_speed),           1},
+	{"BSP", "Min Bck",    PT_INT,   5,   20,  1000, 1500, P_OFF(min_bspeed),          1},
 	{"KOP", "Kick %",     PT_FLOAT, 0.5f, 2.0f, 0, 80.0f, P_OFF(kick_pct),            1},
 	{"KOM", "Kick ms",    PT_INT,   10,  50,    0, 5000,  P_OFF(kick_ms),             1},
 	{"CKU", "Crn Kick",   PT_INT,   1,   5,     0, 120,   P_OFF(corner_kick_us),      1},
@@ -162,28 +163,27 @@ const char *main_items[MAIN_REAL] = {"Settings", "Tests", "Actions", "Info", "Wi
 
 float param_get(const struct param_desc *p)
 {
-	void *ptr = (char *)&cfg + p->offset;
+	struct car_settings c;
+	settings_get_copy(&c);
+	const void *ptr = (const char *)&c + p->offset;
 	float raw;
 	switch (p->type) {
-	case PT_INT:   raw = (float)(*(int *)ptr);  break;
-	case PT_FLOAT: raw = *(float *)ptr;         break;
-	case PT_BOOL:  return *(bool *)ptr ? 1.0f : 0.0f;
+	case PT_INT:
+		raw = (float)(*(const int *)ptr);
+		break;
+	case PT_FLOAT:
+		raw = *(const float *)ptr;
+		break;
+	case PT_BOOL:
+		return *(const unsigned char *)ptr ? 1.0f : 0.0f;
 	default:       return 0;
 	}
 	return raw * p->scale;
 }
 
-static void param_set(const struct param_desc *p, float v)
+static bool param_set(const struct param_desc *p, float v)
 {
-	if (v < p->lo) v = p->lo;
-	if (v > p->hi) v = p->hi;
-	float raw = v / p->scale;
-	void *ptr = (char *)&cfg + p->offset;
-	switch (p->type) {
-	case PT_INT:   *(int *)ptr   = (int)raw;   break;
-	case PT_FLOAT: *(float *)ptr = raw;         break;
-	case PT_BOOL:  *(bool *)ptr  = (v > 0.5f); break;
-	}
+	return settings_edit(p->offset, v / p->scale);
 }
 
 int param_fmt(char *buf, int sz, const struct param_desc *p, float v)
@@ -275,7 +275,10 @@ static void process_calibration(void)
 			st.cal_phase_start_ms = k_uptime_get();
 		}
 	} else if (st.cal_phase == CAL_RUNNING) {
-		if (st.cal_type == 0) {
+		if (!control_is_idle()) {
+			/* Bias is only valid with the car still (UMB-3). */
+			snprintf(st.cal_result, sizeof(st.cal_result), "busy: stop car");
+		} else if (st.cal_type == 0) {
 			imu_calibrate();
 			float bias = imu_get_gyro_bias();
 			snprintf(st.cal_result, sizeof(st.cal_result),
@@ -416,7 +419,10 @@ static void handle_input(void)
 			}
 		}
 		if (click) {
-			param_set(p, st.edit_val);
+			if (!param_set(p, st.edit_val)) {
+				buzzer_play(BUZZER_ERROR);
+				break;
+			}
 			st.cur_scr = SCR_SETTINGS_LIST;
 			st.sel = (st.param_idx - groups[st.grp_sel].start) + 1;
 			st.scroll = 0;
@@ -575,7 +581,9 @@ static void display_thread_fn(void *p1, void *p2, void *p3)
 	wifi_log("DSP:ready,display=%d", display_ok ? 1 : 0);
 
 	while (1) {
-		bool running = car_is_running || test_is_active;
+		/* Tests keep the display awake so SCR_TEST_RUNNING click-to-stop
+		 * stays reachable (UMB-1); only RUN blanks it. */
+		bool running = car_is_running;
 		display_ok = display_hal_is_present();
 
 #if IS_ENABLED(CONFIG_APP_BOOTSCREEN)
@@ -627,7 +635,7 @@ static void display_thread_fn(void *p1, void *p2, void *p3)
 			uint8_t events = encoder_poll(&rot);
 
 			if (events & ENC_EVT_LONG_HOLD) {
-				control_cmd_stop();
+				control_cmd_stop("encoder");
 				wifi_log("ENC:long-hold -> STOP");
 			}
 			k_msleep(100); /* low-rate poll while car runs */

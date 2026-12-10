@@ -43,6 +43,11 @@ config APP_CONTROL_PRIORITY
 	range 0 15
 	default 2
 
+config APP_SENSOR_STACK_SIZE
+	int "ToF acquisition thread stack size"
+	range 2048 8192
+	default 2048
+
 config APP_WIFI_CMD_STACK_SIZE
 	int "WiFi command thread stack size"
 	range 512 16384
@@ -149,6 +154,15 @@ config APP_BATTERY_SAMPLE_INTERVAL_MS
 	range 1 60000
 	default 50
 
+config APP_SENSOR_POLL_INTERVAL_MS
+	int "Independent ToF acquisition period in milliseconds"
+	range 5 1000
+	default 10
+	help
+	  Read ready continuous measurements independently of the control loop.
+	  Use 5 for a measured low-latency experiment. This does not change the
+	  20 ms optical timing budget. Overruns yield rather than catch up.
+
 config APP_SENSOR_I2C_SCAN_INTERVAL_MS
 	int "Sensor I2C health scan interval in milliseconds"
 	range 0 60000
@@ -170,7 +184,7 @@ config APP_SENSOR_I2C_SCAN_DEFAULT_ADDR
 
 config APP_VL53_I2C_BITRATE
 	int "VL53L0X I2C1 bus bitrate in Hz"
-	range 100000 1000000
+	range 100000 400000
 	default 400000
 	help
 	  I2C1 clock frequency for the six VL53L0X range sensors.
@@ -222,6 +236,74 @@ config APP_RUN_PROFILING_CONSOLE
 	  Also print RUN profiler lines to the Zephyr console. This is intended
 	  for bench debugging over USB/UART0; keep it disabled for race builds
 	  if console output becomes measurable.
+
+config APP_DEBUG_EVENTS
+	bool "Debug transition event log ($EV) over WiFi"
+	default y
+	help
+	  Emit one "$EV:<ms>,<CODE>[,k=v...]" line on control mode, maneuver
+	  phase, stuck/stall/wrong-direction, stop source, sensor/IMU health,
+	  battery cutoff and test transitions. Events are sent only on
+	  transitions through the non-blocking WiFi TX ring. When disabled the
+	  API compiles to no-ops.
+
+config APP_DEBUG_TELEMETRY
+	bool "Runtime extended telemetry ($DBG, $D1/$D2)"
+	default y
+	help
+	  Accept $DBG:<0|1|2> to stream per-tick $D1 (and $D2 at level 2)
+	  lines while RUN/MANUAL/MONITOR. The level defaults to 0 at boot and
+	  is not persisted. When disabled, $DBG replies $NAK:disabled.
+
+config APP_WDT_TIMEOUT_MS
+	int "Hardware watchdog timeout in milliseconds"
+	range 100 8000
+	default 500
+	help
+	  The watchdog is started by the control thread and fed only at the
+	  end of each control tick (single-feeder rule, see src/failsafe.h).
+	  A control loop stalled for longer than this resets the MCU. Control
+	  sleeps longer than half this value ($SET:LMS up to 1000 ms) are
+	  sliced so the control thread still feeds in time.
+
+config APP_BLACKBOX
+	bool "Black box: per-tick ring + fault record in reset-surviving RAM"
+	default y
+	help
+	  The control thread records one 20-byte entry per tick into a
+	  __noinit ring; the fatal-error handler stores fault registers.
+	  After a watchdog/software/fault reset the previous session is
+	  frozen until dumped with $BBOX. Produces no output on its own.
+
+config APP_BLACKBOX_ENTRIES
+	int "Black box ring entries (20 bytes each)"
+	depends on APP_BLACKBOX
+	range 8 1000
+	default 100
+	help
+	  100 entries cover 4 s at the default 40 ms control period.
+
+config APP_FAULT_INJECTION
+	bool "Bench fault injection commands ($FI)"
+	default y
+	help
+	  $FI:TOF/IMU/TACH make a ToF sensor, the IMU or the tachometer look
+	  dead to the production read paths; $FI:HANG=control stops the
+	  control thread (watchdog reset) and $FI:FAULT raises a CPU fault
+	  (fatal handler, black box, reboot). HANG/FAULT only while idle.
+	  Bench only: race.conf sets n, which removes the code and makes $FI
+	  reply $NAK:disabled. See docs/bench-fault-tests.md.
+
+config APP_SERVO_CAL
+	bool "Servo calibration command ($SRVCAL)"
+	default y
+	help
+	  $SRVCAL:<0..180> drives the steering servo anywhere in its mechanical
+	  range, ignoring the saved MNP..XNP limits, so a calibration wizard
+	  (ESP8266 web UI) can find new limits. Same rules as $SRV otherwise:
+	  idle only, strict decimal, held 500 ms (the wizard resends every
+	  ~200 ms). Bench only: race.conf sets n and $SRVCAL replies
+	  $NAK:disabled; $SRV stays limited to MNP..XNP in every build.
 
 config APP_WIFI_DEBUG_UART_MIRROR
 	bool "Mirror WiFi protocol TX to UART0 debug console"

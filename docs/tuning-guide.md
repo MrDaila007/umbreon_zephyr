@@ -123,21 +123,13 @@ This affects wrong-direction detection (`WDD` threshold).
 
 ## Stuck Recovery
 
-- `STK` (default 25): iterations before escape triggers (25 × 40 ms = 1 s)
+- `STK` (default 8): control ticks before escape triggers (8 × `LMS`; 8 × 40 ms = 0.32 s)
 - Decrease for faster escape reaction, increase to avoid false triggers
 
 ## Track Learning
 
-For optimal lap times on a known track:
-
-1. `$TRK:CLEAR` — erase previous data
-2. `$TRK:START` then `$START` — drive one learning lap at moderate speed
-3. `$TRK:STOP` then `$STOP` — stop recording
-4. `$TRK:STATUS` — verify recorded points
-5. `$TRK:RACE` then `$START` — race using learned profile
-
-The learned profile stores speed and steering at each 10 cm segment,
-allowing anticipatory braking before turns.
+Not implemented in this firmware (no `$TRK` commands); see
+`docs/wifi-protocol.md`.
 
 ## Diagnostics
 

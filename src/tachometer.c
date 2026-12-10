@@ -7,6 +7,7 @@
 
 #include "tachometer.h"
 #include "settings.h"
+#include "fault_inject.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
@@ -65,6 +66,10 @@ static void tach_isr(const struct device *dev, struct gpio_callback *cb, uint32_
 	ARG_UNUSED(dev);
 	ARG_UNUSED(cb);
 	ARG_UNUSED(pins);
+
+	if (fault_inject_tach_frozen()) {
+		return; /* $FI:TACH=freeze: pulse lost, as with a dead sensor */
+	}
 
 	uint32_t now_cyc = k_cycle_get_32();
 	uint32_t last_cyc = (uint32_t)atomic_get(&taho_last_cyc);
@@ -145,9 +150,18 @@ out:
 	return speed;
 }
 
-/* Port of old get_speed(): derive speed from the latest pulse interval.
- * This is intentionally lock-free for use in timing-sensitive control checks. */
-float taho_get_instant_speed(void)
+/* Read-only: no window/EMA update. Mirrors the >500 ms stale rule. */
+float taho_peek_speed(void)
+{
+	k_mutex_lock(&taho_speed_mutex, K_FOREVER);
+	float speed = taho_speed_filtered;
+	k_mutex_unlock(&taho_speed_mutex);
+	return taho_time_since_last_us() > 500000 ? 0.0f : speed;
+}
+
+/* Use the pulse interval aged by elapsed time; implausible speeds fall back
+ * to the count/EMA estimate via the supplied getter. */
+static float instant_speed(float (*fallback)(void))
 {
 	struct car_settings c;
 	settings_get_copy(&c);
@@ -161,8 +175,30 @@ float taho_get_instant_speed(void)
 		return 0.0f;
 	}
 
-	return ((float)M_PI * c.wheel_diam_m * 1000000.0f) /
-	       ((float)c.encoder_holes * (float)interval_us);
+	/* An isolated short interval must decay as the pulse ages. */
+	uint32_t period_us = MAX(interval_us, elapsed_us);
+	float speed = ((float)M_PI * c.wheel_diam_m * 1000000.0f) /
+		      ((float)c.encoder_holes * (float)period_us);
+	return speed > 10.0f ? fallback() : speed;
+}
+
+/* Fallback advances the count/EMA estimate (takes taho_speed_mutex). */
+float taho_get_instant_speed(void)
+{
+	return instant_speed(taho_get_speed);
+}
+
+float taho_peek_instant_speed(void)
+{
+	return instant_speed(taho_peek_speed);
+}
+
+float taho_peek_control_speed(void)
+{
+	if (IS_ENABLED(CONFIG_APP_CONTROL_INSTANT_TACHOMETER)) {
+		return taho_peek_instant_speed();
+	}
+	return taho_peek_speed();
 }
 
 uint32_t taho_get_count(void)

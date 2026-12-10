@@ -97,7 +97,7 @@ Also register them in `main()` of `tests/test_unit.c` (add after the last `RUN_T
 - [ ] **Step 2: Run tests — expect PASS (tests are self-contained)**
 
 ```bash
-make -C /home/user/Documents/Robots/roborace/umbreon_zephyr/tests && ./tests/test_unit
+make -C /media/user/D/Robots/Robots/roborace/umbreon_zephyr/tests && ./tests/test_unit
 ```
 
 Expected: all 4 new tests PASS (they only test extracted local functions, no Zephyr dependency).
@@ -181,7 +181,7 @@ void imu_get_accel_bias(float *x, float *y, float *z)
 - [ ] **Step 5: Run tests again to verify still passing**
 
 ```bash
-make -C /home/user/Documents/Robots/roborace/umbreon_zephyr/tests && ./tests/test_unit
+make -C /media/user/D/Robots/Robots/roborace/umbreon_zephyr/tests && ./tests/test_unit
 ```
 
 Expected: all tests PASS (imu.c not compiled into host tests, no regression).
@@ -521,7 +521,7 @@ git commit -m "feat: add screen_calibrating with countdown/running/done phases"
 - [ ] **Step 1: Build the firmware**
 
 ```bash
-cd /home/user/Documents/Robots/roborace/umbreon_zephyr && west build -b rpi_pico2/rp2350a/m33 2>&1 | tail -20
+cd /media/user/D/Robots/Robots/roborace/umbreon_zephyr && west build -b rpi_pico2/rp2350a/m33 2>&1 | tail -20
 ```
 
 Expected: `Build successful` with no errors or warnings about undeclared symbols.
@@ -529,7 +529,7 @@ Expected: `Build successful` with no errors or warnings about undeclared symbols
 - [ ] **Step 2: Run host unit tests**
 
 ```bash
-make -C /home/user/Documents/Robots/roborace/umbreon_zephyr/tests && ./tests/test_unit
+make -C /media/user/D/Robots/Robots/roborace/umbreon_zephyr/tests && ./tests/test_unit
 ```
 
 Expected: all tests PASS (same count as before + 4 new IMU accessor tests).

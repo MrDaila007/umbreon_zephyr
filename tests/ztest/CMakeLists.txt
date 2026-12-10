@@ -5,12 +5,13 @@ project(umbreon_unit_tests)
 
 # ── Production source files under test ────────────────────────────────────────
 # Only include files whose logic we actually test.
-# Hardware-heavy files (main.c, sensors.c, battery.c, control.c) are excluded —
-# their testable logic is extracted into stubs or tested indirectly.
+# Settings use the production parser/defaults. Hardware-heavy translation units
+# are exercised with device/OS boundaries in the host production tests.
 
 set(APP_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 
 target_sources(app PRIVATE
+    ${APP_SRC}/settings_validation.c
     src/main.c
     src/test_cyc_delta.c
     src/test_map_val.c
