@@ -11,7 +11,7 @@ export PATH := $(TOOLCHAIN):$(PATH)
 # ── Serial port ───────────────────────────────────────────────────────────────
 PORT ?= /dev/ttyUSB0
 
-.PHONY: all flash monitor flash-monitor menuconfig size clean test test-clean
+.PHONY: test-web all flash monitor flash-monitor menuconfig size clean test test-clean
 
 all:
 	$(IDF_PY) build
@@ -35,8 +35,12 @@ clean:
 	$(IDF_PY) fullclean
 
 # ── Host-side unit tests (no hardware needed) ────────────────────────────────
-test:
+test: test-web
 	@cmake -B test/build test && cmake --build test/build && test/build/run_tests
+
+# Web UI behaviour (JS embedded in main/web_ui.cpp) under node with a fake DOM
+test-web:
+	@node test/web_ui/test_web_ui.js
 
 test-clean:
 	@rm -rf test/build

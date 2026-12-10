@@ -136,18 +136,6 @@ button:active{background:#475569}
 </label>
 <span class="fs" id="mP">0, 0</span>
 </div>
-<div style="display:flex;gap:4px;margin-top:6px;align-items:center;flex-wrap:wrap">
-<span class="fs" style="font-weight:600">Track:</span>
-<button onclick="tL('LEARN')" style="padding:4px 8px;font-size:11px" class="bg0">Record</button>
-<button onclick="tL('STOP')" style="padding:4px 8px;font-size:11px" class="bn">Stop</button>
-<button onclick="tL('SAVE')" style="padding:4px 8px;font-size:11px">Save</button>
-<button onclick="tL('LOAD')" style="padding:4px 8px;font-size:11px">Load</button>
-<button onclick="tL('CLR')" style="padding:4px 8px;font-size:11px">Clear</button>
-<button onclick="tL('RACE')" style="padding:4px 8px;font-size:11px" class="bb">Race</button>
-<button onclick="tL('STATUS')" style="padding:4px 8px;font-size:11px">?</button>
-<button onclick="tL('GET')" style="padding:4px 8px;font-size:11px">Get</button>
-</div>
-<div class="fs" id="tS" style="margin-top:3px;font-variant-numeric:tabular-nums">IDLE | 0 pts</div>
 </div>
 </section>
 
@@ -371,17 +359,6 @@ button:active{background:#475569}
 <button onclick="if(confirm('Autotune — car will drive!'))cSc('$TEST:autotune')">Autotune ⚠</button>
 <button onclick="if(confirm('Calibration — ESC will arm!'))cSc('$TEST:cal')">Calibrate ⚠</button>
 </div>
-<div style="font-size:11px;color:#64748b;margin-top:6px">Track</div>
-<div class="cP">
-<button onclick="cSc('$TRK:STATUS')">Track Status</button>
-<button onclick="cSc('$TRK:START')">Learn</button>
-<button onclick="cSc('$TRK:STOP')">Stop Learn</button>
-<button onclick="cSc('$TRK:SAVE')">Save Track</button>
-<button onclick="cSc('$TRK:LOAD')">Load Track</button>
-<button onclick="cSc('$TRK:RACE')">RACE</button>
-<button onclick="cSc('$TRK:GET')">Download</button>
-<button onclick="cSc('$TRK:CLEAR')">Clear</button>
-</div>
 </div>
 </section>
 
@@ -403,6 +380,22 @@ ws.onclose=function(){Q('D').className='dot off';Q('W').textContent='Reconnectin
 ws.onmessage=function(e){pr(e.data)};
 }
 function S(c){if(ws&&ws.readyState===1){ws.send(c);lc=c}}
+// Commands that must be confirmed: one at a time, each waits for $ACK/$NAK.
+var pq=null;
+function SA(c,cb){
+if(!ws||ws.readyState!==1){cb(false,'offline');return}
+if(pq){cb(false,'busy (UI)');return}
+pq={cb:cb,t:setTimeout(function(){var p=pq;pq=null;if(p)p.cb(false,'no reply')},1500)};
+S(c);
+}
+function SQ(cs,done){var i=0;(function nx(){if(i>=cs.length){done(true);return}var c=cs[i++];SA(c,function(ok,r){if(!ok){done(false,c.split(':')[0]+': '+r);return}nx()})})()}
+// Raw hold commands ($SRVCAL/$ESC) hold 500 ms on the car: resend every 200 ms
+// while in use; stop by itself after `ms` without a new value.
+var ka=null,kaE=0;
+function KA(c,ms){KX();kaE=Date.now()+(ms||30000);S(c);ka=setInterval(function(){if(Date.now()>kaE){KX();return}S(c)},200)}
+function KX(){if(ka){clearInterval(ka);ka=null}}
+// Stop holds, let in-flight replies arrive, then run a confirmed sequence.
+function KQ(cs,done){KX();setTimeout(function(){SQ(cs,done)},300)}
 
 // --- Detect sensor count from header or field count ---
 function dSn(n){
@@ -440,6 +433,10 @@ return;
 }
 if(l[0]==='$'){
 if(l==='$PONG')tt('PONG','ok');
+else if(l==='$ACK'&&pq){var p=pq;pq=null;clearTimeout(p.t);p.cb(true)}
+else if(l.indexOf('$NAK:')===0&&pq){var p=pq;pq=null;clearTimeout(p.t);p.cb(false,l.slice(5))}
+else if(l==='$ACK'&&ka){}
+else if(l.indexOf('$NAK:')===0&&ka){KX();tt('NAK: '+l.slice(5),'err')}
 else if(l==='$ACK'){
 if(lc.indexOf('$SET:')===0)tt('Write OK','ok');
 else if(lc==='$SAVE')tt('Save EE OK','ok');
@@ -455,7 +452,7 @@ else if(l.indexOf('$BOOT:')===0)pBoot(l.slice(6));
 else if(l==='$STS:RUN')sR(1);
 else if(l==='$STS:MONITOR')sR(2);
 else if(l==='$STS:STARTING')sR(3);
-else if(l==='$STS:STOP')sR(0);
+else if(l==='$STS:STOP'){sR(0);if(Q('dE').checked){Q('dE').checked=false;dL(false)}}
 else if(l.indexOf('$T:PTUNE')===0){aL(l);ptMsg(l)}
 else if(l.indexOf('$TR:PTUNE')===0||l.indexOf('$TR:IMC')===0||l.indexOf('$TR:PI,')===0){aL(l);ptRes(l)}
 else if(l.indexOf('$T:')===0)aL(l)
@@ -463,7 +460,6 @@ else if(l.indexOf('$TR:')===0)aL(l)
 else if(l.indexOf('$TDONE:pidtune')===0){aL(l);ptDn();tt('PID Tune done','inf')}
 else if(l.indexOf('$TDONE:')===0){aL(l);tt('Test done','inf')}
 else if(l.indexOf('$BAT:')===0){var bv=parseFloat(l.slice(5));if(bv>0.5){Q('bV').classList.remove('hid');Q('bV').textContent=bv.toFixed(1)+'V';Q('bV').style.color=bv<6.2?'#ef4444':bv<7.0?'#f59e0b':'#22c55e'}}
-else if(l.indexOf('$TRK:')===0)tP(l.slice(5))
 else if(l.indexOf('$RUN:')===0)pRUN(l.slice(5))
 else if(l.indexOf('$RSSI:')===0)uRSSI(parseInt(l.slice(6)))
 }else{
@@ -553,6 +549,7 @@ for(i=0;i<ps.length;i++){kv=ps[i].split('=');if(kv.length>=2){vals[kv[0]]=kv[1];
 // Detect sensor count from SNS config value
 if(vals['SNS']){var ns=parseInt(vals['SNS']);if(ns>0)dSn(ns)}
 if(vals['FWV'])uFW(vals['FWV']);
+if(vals['XSP']){Q('eS').min=1500;Q('eS').max=vals['XSP']}
 for(var g=0;g<GR.length;g++){
 var grp=GR[g],name=grp[0];
 var hdr=document.createElement('div');
@@ -647,11 +644,16 @@ Q('dS').oninput=function(){Q('dSV').textContent=this.value};
 Q('dV').oninput=function(){Q('dVV').textContent=parseFloat(this.value).toFixed(1)};
 function dT(en){
 S(en?'$DRVEN':'$DRVOFF');
+dL(en);
+if(!en)dX();
+}
+// UI only: the car may leave MANUAL by itself ($STS:STOP), so no commands here.
+function dL(en){
 Q('dS').disabled=!en;Q('dV').disabled=!en;Q('dG').disabled=!en;Q('aC').disabled=!en;
 Q('jC').className=en?'':'jD';
 Q('dL').textContent=en?'ENABLED':'LOCKED';
 Q('dL').style.color=en?'#22c55e':'#ef4444';
-if(!en){jA=false;jD(0,0);dX()}
+if(!en){jA=false;if(di){clearInterval(di);di=null}dC();jD(0,0)}
 }
 function dO(){if(di||!Q('dE').checked)return;di=setInterval(function(){
 var st=parseInt(Q('dS').value),sp=parseFloat(Q('dV').value);
@@ -743,7 +745,7 @@ return[st,sp];
 var cm=40,cn2=90,cx=140,ca=90,cs=0;
 var CT=['Step 1: Set MIN position','Step 2: Set MAX position','Step 3: Set NEUTRAL position'];
 function cSP(p){Q('cI').className=p==='idle'?'':'hid';Q('cW').className=p==='wiz'?'':'hid';Q('cV').className=p==='verify'?'':'hid'}
-function cM(a){ca=Math.max(0,Math.min(180,a));Q('cA').innerHTML=ca+'&deg;';S('$SRV:'+ca)}
+function cM(a){ca=Math.max(0,Math.min(180,a));Q('cA').innerHTML=ca+'&deg;';KA('$SRVCAL:'+ca)}
 function cJ(d){cM(ca+d)}
 function cS(){cs=0;ca=cm;cSP('wiz');Q('cT').textContent=CT[0];Q('cO').innerHTML='OK &rarr;';cM(ca)}
 function cN(){
@@ -753,16 +755,30 @@ else{cn2=ca;Q('vMn').textContent=cm;Q('vNt').textContent=cn2;Q('vMx').textConten
 }
 function cP(w){cM(w==='min'?cm:w==='max'?cx:cn2)}
 function cSv(){
-S('$SET:MNP='+cm+',NTP='+cn2+',XNP='+cx);S('$SAVE');cM(cn2);
-Q('cMn').textContent=cm;Q('cNt').textContent=cn2;Q('cMx').textContent=cx;
+if(!(cm<=cn2&&cn2<=cx)){tt('Need Min \u2264 Neutral \u2264 Max','err');return}
+var a=cm,n=cn2,x=cx;
+KQ(['$STOP','$SET:MNP='+a+',NTP='+n+',XNP='+x,'$SAVE'],function(ok,r){
+if(!ok){tt('Servo cal not saved: '+r,'err');return}
+Q('cMn').textContent=a;Q('cNt').textContent=n;Q('cMx').textContent=x;
 cSP('idle');tt('Servo cal saved','ok');
+});
 }
-function cX(){cM(cn2);cSP('idle')}
+function cX(){KX();cSP('idle')}
 
 // --- ESC Min Speed ---
-Q('eS').oninput=function(){Q('eV').textContent=this.value;S('$ESC:'+this.value)};
-function eA(){var v=Q('eS').value;S('$ESC:1500');S('$SET:MSP='+v);S('$SAVE');Q('eM').textContent=v;tt('MSP='+v+' saved','ok')}
-function eX(){S('$ESC:1500');Q('eS').value=1500;Q('eV').textContent='1500'}
+// Motor runs only while the slider is held (resend 200 ms, 10 s cap);
+// releasing it lets the car's 500 ms hold expire.
+Q('eS').oninput=function(){Q('eV').textContent=this.value;KA('$ESC:'+this.value,10000)};
+Q('eS').addEventListener('pointerup',function(){KX()});
+Q('eS').addEventListener('pointercancel',function(){KX()});
+Q('eS').addEventListener('blur',function(){KX()});
+function eA(){var v=Q('eS').value;
+KQ(['$STOP','$SET:MSP='+v,'$SAVE'],function(ok,r){
+if(!ok){tt('MSP not saved: '+r,'err');return}
+Q('eM').textContent=v;tt('MSP='+v+' saved','ok');
+});
+}
+function eX(){KX();Q('eS').value=1500;Q('eV').textContent='1500'}
 
 // --- Track Map ---
 var mx=0,my=0,mh=0,mp=0,ms=150,mo=0,mn=0;
@@ -845,8 +861,6 @@ Q('mP').textContent=mx.toFixed(2)+', '+my.toFixed(2);
 }
 
 function mR(){mx=0;my=0;mh=0;mp=0;mo=0;mn=0;tr=[];wl=[];for(var i=0;i<sn;i++)wl.push([]);mD()}
-function tL(c){S('$TRK:'+c)}
-function tP(d){if(d.indexOf('STS,')===0){var m={};d.slice(4).split(',').forEach(function(kv){var p=kv.split('=');if(p.length===2)m[p[0]]=p[1]});var dm=(parseInt(m.dist||0)/100).toFixed(1);var t=(m.mode||'?')+' | '+(m.pts||0)+'/'+(m.max||0)+' pts | '+dm+'m';if(m.odo)t+=' | odo:'+(parseInt(m.odo)/100).toFixed(1)+'m';Q('tS').textContent=t;Q('tS').style.color=m.mode==='LEARN'?'#a3e635':m.mode==='RACE'?'#60a5fa':'#64748b'}else{aL('$TRK:'+d);if(d==='DONE')tt('Track data','inf')}}
 function mZ(f){ms*=f;ms=Math.max(10,Math.min(3000,ms));mD()}
 
 (function(){

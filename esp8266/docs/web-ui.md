@@ -27,7 +27,9 @@ Also shows current speed, steering angle, and target values.
 - Real-time position and heading
 - Zoom and pan controls
 - Follow-car mode (auto-centers on car)
-- Track save/load/race/learn controls
+
+The map is drawn in the browser from telemetry. The car has no track
+learning (`$TRK`), so there are no record/save/race controls.
 
 ### Control
 
@@ -58,9 +60,22 @@ Workflow: **Read** → edit → **Write** (`$SET:...`) → **Save EE** (`$SAVE`)
 
 Servo calibration wizard:
 
-- Move servo to min/neutral/max positions
-- Set angles via `$SRV:<angle>` commands
-- Save calibrated values
+- Move servo to min/max/neutral positions with `$SRVCAL:<0..180>` (full
+  mechanical range, independent of the saved `MNP`/`XNP`; bench firmware only,
+  a race build replies `$NAK:disabled`). The car holds a position for 500 ms,
+  so the wizard resends it every 200 ms and stops after 30 s without input.
+- Save requires Min ≤ Neutral ≤ Max and runs `$STOP` → `$SET:MNP,NTP,XNP` →
+  `$SAVE`, each step waiting for `$ACK`; any `$NAK` or 1.5 s without a reply
+  aborts with an error toast instead of "saved".
+
+### ESC Min Speed
+
+- Range 1500..`XSP` (taken from `$CFG`); the car refuses `$ESC` outside
+  `BSP`..`XSP`.
+- Dragging the slider sends `$ESC:<us>` every 200 ms; the motor runs only while
+  the slider is held (released, blurred or 10 s without a change: the car's
+  500 ms hold expires).
+- **Apply & Save**: `$STOP` → `$SET:MSP=<us>` → `$SAVE` with `$ACK` checks.
 
 ### Tests
 
@@ -84,14 +99,17 @@ Hardware test buttons:
 Manual control with safety lock, virtual joystick, and optional collision avoidance:
 
 1. Toggle safety lock to enable controls
-2. **Virtual Joystick** — drag to drive: X axis = steering (-1000..1000), Y axis = speed (-0.5..0.5 m/s). Auto-sends commands while held, springs back to center on release
-3. **Sliders** — fine-grained control: steering (-1000..1000), speed (-3.0..3.0 m/s). Press "Drive" to start sending
+2. **Virtual Joystick** — drag to drive: X axis = steering (-1000..1000), Y axis = speed (0..0.5 m/s, no reverse: the car accepts `$DRV` speed 0..5 only). Auto-sends commands while held, springs back to center on release
+3. **Sliders** — fine-grained control: steering (-1000..1000), speed (0..3.0 m/s). Press "Drive" to start sending
 4. **Anti-Collision** checkbox — when enabled, uses live sensor readings to prevent crashes:
    - Hard stop at 10 cm from a wall
    - Speed reduction + steering correction at 15 cm
    - Sensors classified by direction: front (0°), left (>0°), right (<0°)
 5. Commands sent as `$DRV:<steer>,<speed>` every 200 ms
 6. `$DRVEN` on enable, `$DRVOFF` on disable
+7. When the car stops by itself (`$STS:STOP`: 500 ms without `$DRV`, Release,
+   `$STOP`, sensor recovery, battery cutoff) the UI switches back to LOCKED;
+   tick Enable again to drive
 
 ### Debug Console
 
