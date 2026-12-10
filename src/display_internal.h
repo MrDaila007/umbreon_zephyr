@@ -89,8 +89,23 @@ struct action_item {
 };
 
 /* ─── Counts (must match definitions in display.c) ──────────────────────── */
-#define PARAM_COUNT   50
-#define GROUP_COUNT    9
+/* PARAM_COUNT / GROUP_COUNT and each group's first/end slot come from
+ * shared/settings_params.def. A group marker takes the index of the next
+ * parameter, then the _FIX_ entry rewinds the counter so it is not consumed. */
+enum settings_menu_slot {
+#define SETTINGS_GROUP_BEGIN(id, name, icon) \
+	MENU_BEGIN_##id, MENU_BEGIN_FIX_##id = MENU_BEGIN_##id - 1,
+#define SETTINGS_GROUP_END(id) MENU_END_##id, MENU_END_FIX_##id = MENU_END_##id - 1,
+#define SETTINGS_PARAM(key, ...) MENU_PARAM_##key,
+#include "../shared/settings_params.def"
+	PARAM_COUNT
+};
+enum settings_menu_group {
+#define SETTINGS_GROUP_BEGIN(id, name, icon) MENU_GROUP_##id,
+#define SETTINGS_PARAM(key, ...)
+#include "../shared/settings_params.def"
+	GROUP_COUNT
+};
 #define TEST_COUNT     8
 #define ACTION_COUNT   8
 #define MAIN_REAL      5

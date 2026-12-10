@@ -402,47 +402,19 @@ static void cmd_get(void)
 	settings_get_copy(&c);
 	k_mutex_lock(&cfg_get_mutex, K_FOREVER);
 
-	snprintf(out, sizeof(out),
-		"$CFG:FOD=%d,SOD=%d,ACD=%d,CFD=%d"
-		",KP=%.6g,KI=%.6g,KD=%.6g"
-		",MSP=%d,XSP=%d,BSP=%d"
-		",MNP=%d,XNP=%d,NTP=%d"
-		",ENH=%d,WDM=%.6g,LMS=%d"
-		",SPD1=%.6g,SPD2=%.6g,SLW=%.6g,KOP=%.6g,KOM=%d,CKU=%d"
-		",COE1=%.6g,COE2=%.6g"
-		",WDD=%.6g,RCW=%d,WDT=%d,WMT=%d,WST=%.6g,STK=%d,STL=%d"
-		",RBC=%d,RDC=%d,RBM=%d,RDM=%d,LBM=%d,LDM=%d,LFS=%.6g,LFM=%d"
-		",BSM=%d,BPS=%d,BFS=%.6g,BFM=%d"
-		",IMR=%d,SVR=%d,CAL=%d"
-		",BEN=%d,BML=%.6g,BLV=%.6g"
-		",TGF=%d"
-		",IMU=1,DBG=1,SNS=%d,SMX=%d,FWV=%s\n",
-		c.front_obstacle_dist, c.side_open_dist,
-		c.all_close_dist, c.close_front_dist,
-		(double)c.pid_kp, (double)c.pid_ki, (double)c.pid_kd,
-		c.min_speed, c.max_speed, c.min_bspeed,
-		c.min_point, c.max_point, c.neutral_point,
-		c.encoder_holes, (double)c.wheel_diam_m, c.loop_ms,
-		(double)c.spd_clear, (double)c.spd_blocked,
-		(double)c.spd_slew,
-		(double)c.kick_pct, c.kick_ms, c.corner_kick_us,
-		(double)c.coe_clear, (double)c.coe_blocked,
-		(double)c.wrong_dir_deg, c.race_cw ? 1 : 0,
-		c.wrong_detect_mode, c.wrong_maneuver_mode,
-		(double)c.wrong_sensor_thresh,
-		c.stuck_thresh, c.stall_thresh,
-		c.reverse_brake_cmd, c.reverse_drive_cmd,
-		c.reverse_brake_ms, c.reverse_drive_ms,
-		c.long_reverse_brake_ms, c.long_reverse_drive_ms,
-		(double)c.long_forward_speed_cap, c.long_forward_ms,
-		c.burst_stop_ms, c.burst_pre_steer_ms,
-		(double)c.burst_forward_speed, c.burst_forward_ms,
-		c.imu_rotate ? 1 : 0, c.servo_reverse ? 1 : 0,
-		c.calibrated ? 1 : 0,
-		c.bat_enabled ? 1 : 0, (double)c.bat_multiplier,
-		(double)c.bat_low, c.tach_glitch_filter_us,
-		SENSOR_COUNT, MAX_SENSOR_RANGE, FW_VERSION_FULL);
-	wifi_cmd_send(out);
+	/* Settable keys come from shared/settings_params.def; the read-only
+	 * IMU/DBG/SNS/SMX/FWV tail is appended here. */
+	int n = snprintf(out, sizeof(out), "$CFG:");
+	int body = settings_format_cfg(&c, out + n, sizeof(out) - (size_t)n);
+	if (body < 0) {
+		wifi_cmd_send("$NAK:cfg_overflow\n");
+	} else {
+		n += body;
+		snprintf(out + n, sizeof(out) - (size_t)n,
+			 ",IMU=1,DBG=1,SNS=%d,SMX=%d,FWV=%s\n", SENSOR_COUNT,
+			 MAX_SENSOR_RANGE, FW_VERSION_FULL);
+		wifi_cmd_send(out);
+	}
 	k_mutex_unlock(&cfg_get_mutex);
 }
 

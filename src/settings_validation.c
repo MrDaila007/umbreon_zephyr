@@ -2,6 +2,7 @@
 #include "settings.h"
 #include <errno.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -83,6 +84,28 @@ static bool assign_value(struct car_settings *c, const struct setting_field *f, 
 		break;
 	}
 	return true;
+}
+
+int settings_format_cfg(const struct car_settings *c, char *out, size_t cap)
+{
+	if (!c || !out || !cap)
+		return -1;
+	size_t len = 0;
+	out[0] = '\0';
+	for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+		const struct setting_field *f = &fields[i];
+		const char *sep = i ? "," : "";
+		double v = field_value(c, f);
+		int n = f->type == FIELD_FLOAT
+				? snprintf(out + len, cap - len, "%s%s=%.6g", sep, f->key, v)
+				: snprintf(out + len, cap - len, "%s%s=%d", sep, f->key, (int)v);
+		if (n < 0 || (size_t)n >= cap - len) {
+			out[len] = '\0';
+			return -1;
+		}
+		len += (size_t)n;
+	}
+	return (int)len;
 }
 
 bool settings_validate(const struct car_settings *c)

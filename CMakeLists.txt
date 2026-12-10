@@ -98,6 +98,7 @@ target_sources(app PRIVATE
     src/async_cmd.c
     src/encoder.c
     src/display.c
+    src/settings_menu.c
     src/display_hal.c
     src/assets/umbreon_logo.c
     src/screens/screen_boot.c

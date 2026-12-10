@@ -119,6 +119,10 @@ void settings_reset(void);
 void settings_defaults(struct car_settings *out);
 bool settings_validate(const struct car_settings *candidate);
 bool settings_parse(struct car_settings *candidate, const char *args);
+/* Writes "KEY=value,..." for every settable key (floats as %.6g so the text
+ * parses back bit-identical). Returns the length, or -1 if cap is too small
+ * (out is still NUL-terminated when cap > 0). */
+int settings_format_cfg(const struct car_settings *c, char *out, size_t cap);
 bool settings_candidate_edit(struct car_settings *candidate, size_t offset, double value);
 bool settings_apply(const char *args);
 bool settings_edit(size_t offset, double value);
