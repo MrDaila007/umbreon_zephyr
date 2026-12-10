@@ -36,6 +36,16 @@ void test_guard_cancel(const char *src);
  * the test was not cancelled. */
 const char *test_guard_end(void);
 
+/* Test thread: atomic commit point for an irreversible step (e.g. persisting
+ * CAL=1). False if a stop already cancelled the test (do nothing). True marks
+ * the test committed: a later cancel still writes neutral and refuses further
+ * writes, but the test finishes and test_guard_end() does not report it as
+ * cancelled. guard_mutex is not held afterwards, so a following flash save
+ * cannot stall a stop source. */
+bool test_guard_commit(void);
+/* After a post-commit cancel test_guard_running() is false while active stays
+ * set during the save, the same as the existing cancelled state. */
+
 /* A test owns the token (it may be unwinding after a cancel). */
 bool test_guard_active(void);
 /* A test owns the token and was not cancelled: blocks motion-mode entry. */

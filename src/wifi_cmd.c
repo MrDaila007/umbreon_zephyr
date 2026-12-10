@@ -144,9 +144,23 @@ static void wifi_async_thread(void *p1, void *p2, void *p3)
 	}
 }
 
+/* Every motion source (WiFi and OLED menu) that has a helper checks here;
+ * the dispatcher only covers the raw commands without a menu path. */
+static bool refuse_not_ready(void)
+{
+	if (control_is_ready()) {
+		return false;
+	}
+	wifi_cmd_send("$NAK:not_ready\n");
+	return true;
+}
+
 /* $TEST and menu tests: known names only, idle only (UMB-1). */
 static bool request_test(const char *name)
 {
+	if (refuse_not_ready()) {
+		return false;
+	}
 	int rc = async_cmd_request_test(name);
 
 	if (rc != 0) {
@@ -677,6 +691,9 @@ static void cmd_help(void)
 /* Try to initiate async start sequence. Sends NAK on failure, ACK on success. */
 static void try_start_async(void)
 {
+	if (refuse_not_ready()) {
+		return;
+	}
 	if (control_is_busy()) {
 		wifi_cmd_send("$NAK:busy\n");
 		return;
@@ -696,9 +713,38 @@ static void try_start_async(void)
 
 /* ─── Command dispatcher ─────────────────────────────────────────────────── */
 
+/* Try recovery from WiFi or the menu: $NAK:not_ready / $NAK:busy on refusal. */
+static void request_recovery(void)
+{
+	if (refuse_not_ready()) {
+		return;
+	}
+	if (!control_request_recovery())
+		wifi_cmd_send("$NAK:busy\n");
+}
+
+/* Raw commands refused until control_is_ready(). $START, $TEST: and recovery
+ * are checked in try_start_async()/request_test()/request_recovery(), which
+ * the OLED menu shares, so there is one readiness rule per action. */
+static bool is_raw_motion_command(const char *line)
+{
+	static const char *const prefixes[] = {"$ESC:", "$SRV:", "$SRVCAL:", "$DRV:"};
+	static const char *const words[] = {"$DRVEN", "$MONITOR"};
+
+	for (size_t i = 0; i < ARRAY_SIZE(prefixes); i++)
+		if (strncmp(line, prefixes[i], strlen(prefixes[i])) == 0)
+			return true;
+	for (size_t i = 0; i < ARRAY_SIZE(words); i++)
+		if (strcmp(line, words[i]) == 0)
+			return true;
+	return false;
+}
+
 static void dispatch_command(const char *line)
 {
-	if (strcmp(line, "$PING") == 0) {
+	if (is_raw_motion_command(line) && !control_is_ready()) {
+		wifi_cmd_send("$NAK:not_ready\n");
+	} else if (strcmp(line, "$PING") == 0) {
 		wifi_cmd_send("$PONG\n");
 	} else if (strcmp(line, "$GET") == 0) {
 		cmd_get();
@@ -722,8 +768,7 @@ static void dispatch_command(const char *line)
 	} else if (strcmp(line, "$MONITOR") == 0) {
 		control_cmd_monitor();
 	} else if (strcmp(line, "$RECOVER") == 0) {
-		if (!control_request_recovery())
-			wifi_cmd_send("$NAK:busy\n");
+		request_recovery();
 	} else if (strcmp(line, "$I2C") == 0) {
 		uint8_t mask = sensors_i2c_scan_mask();
 		wifi_cmd_printf("$I2C:VL53=%d,MASK=%02X,ADDRS=30-35,DEF29=%d\n",
@@ -855,8 +900,7 @@ static void wifi_cmd_thread(void *p1, void *p2, void *p3)
 				wifi_cmd_send("$ACK\n");
 				break;
 			case MCMD_SNS_RECOVER:
-				if (!control_request_recovery())
-					wifi_cmd_send("$NAK:busy\n");
+				request_recovery();
 				break;
 			default:
 				if (mcmd >= MCMD_TEST_BASE && mcmd < MCMD_TEST_BASE + 8) {

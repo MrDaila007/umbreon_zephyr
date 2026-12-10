@@ -89,6 +89,11 @@ static int applies, esc_calls, esc_val, srv_calls, srv_val, stops, beeps;
 static int cal_calls, cal_val;
 static int beep_freq, beep_ms, status_lines;
 static bool bench_ok = true;
+static bool ready = true;
+bool control_is_ready(void)
+{
+	return ready;
+}
 static struct car_settings test_cfg;
 bool settings_apply(const char *a)
 {
@@ -517,9 +522,62 @@ static void cfg_float_round_trip(void)
 	      (double)test_cfg.bat_multiplier);
 }
 
+/* Until the control thread runs (before $BOOT:READY) nothing may move the
+ * car: no thread would release a raw hold, and first-boot ESC calibration
+ * may be running (UMB-39). Stop and read-only commands still work. */
+static void not_ready_cases(void)
+{
+	static const char *const motion[] = {"$ESC:1500", "$SRV:90",  "$SRVCAL:90",
+					     "$DRV:0,1.0", "$DRVEN",  "$START",
+					     "$MONITOR",  "$TEST:esc", "$TEST:lidar"};
+	for (size_t i = 0; i < ARRAY_SIZE(motion); i++) {
+		char line[32];
+		reset_io();
+		ready = false;
+		snprintf(line, sizeof(line), "%s\n", motion[i]);
+		feeds(line);
+		CHECK(motion[i], count("$NAK:not_ready") == 1 && count("$ACK") == 0 &&
+					 esc_calls == 0 && srv_calls == 0 && cal_calls == 0,
+		      "tx='%s'", fake_uart.tx);
+	}
+	/* Recovery and the OLED menu paths (START, SNS-recover, tests) answer
+	 * through the same readiness check as the WiFi commands. */
+	{
+		static const uint8_t menu[] = {MCMD_START, MCMD_SNS_RECOVER, MCMD_TEST_BASE,
+					       MCMD_TEST_BASE + 7};
+		reset_io();
+		ready = false;
+		feeds("$RECOVER\n");
+		CHECK("$RECOVER before ready", count("$NAK:not_ready") == 1 &&
+						       count("$NAK:busy") == 0,
+		      "tx='%s'", fake_uart.tx);
+		for (size_t i = 0; i < ARRAY_SIZE(menu); i++) {
+			reset_io();
+			ready = false;
+			uint8_t m = menu[i];
+			k_msgq_put(&menu_cmd_q, &m, K_NO_WAIT);
+			run_thread_once();
+			flush_tx();
+			CHECK("menu before ready", count("$NAK:not_ready") == 1 &&
+							   count("$NAK:already_starting") == 0 &&
+							   count("$NAK:busy") == 0 &&
+							   count("$ACK") == 0,
+			      "cmd=%u tx='%s'", (unsigned)m, fake_uart.tx);
+		}
+	}
+	reset_io();
+	ready = false;
+	feeds("$STOP\n$PING\n$DRVOFF\n");
+	CHECK("stop/read-only before ready", stops == 1 && count("$PONG") == 1 &&
+						   count("$NAK:not_ready") == 0,
+	      "stops=%d tx='%s'", stops, fake_uart.tx);
+	ready = true;
+}
+
 int main(void)
 {
 	uart_dev = &fake_devices[1];
+	not_ready_cases();
 	framing_cases();
 	raw_cmd_cases();
 	servo_cal_cases();

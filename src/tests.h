@@ -15,3 +15,9 @@ void tests_run_by_name(const char *name, uint32_t epoch);
 
 /* True while a $TEST runs on the wifi_async thread (any thread may read). */
 bool tests_is_active(void);
+
+/* First-boot ESC calibration (main thread, before control_init(), ~7 s).
+ * Runs under the test_guard token: any stop source writes neutral at once,
+ * no write follows it, CAL=1 is neither applied nor saved and
+ * $T:CAL,phase=aborted is sent. Normal end sends $TDONE:cal. */
+void tests_run_boot_calibration(void);

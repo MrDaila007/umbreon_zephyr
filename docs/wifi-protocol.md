@@ -221,7 +221,8 @@ Tests run one at a time on the `wifi_async` worker thread.
   ESC neutral and servo center first; the test's own actuator writes are
   refused from that moment and its sleeps return at once, so it exits without
   driving the ESC again (no `$TDONE`). Stop sources also discard every queued
-  `$TEST`/`$START`. An interrupted `$TEST:cal` saves nothing and keeps `CAL`.
+  `$TEST`/`$START`. An interrupted `$TEST:cal` saves nothing, keeps `CAL` and reports
+  `$T:CAL,phase=aborted`.
 - **While a test runs:** `$START`, `$DRVEN`, `$MONITOR`, `$SRV`, `$ESC` and
   another `$TEST` return `$NAK:busy` (as do `$SAVE`/`$BBOX`). The OLED stays on
   so the running-test screen's click-to-stop works.
@@ -395,6 +396,36 @@ $BOOT:SNS=6,FW=<version> (<hash>),RST=POR,SUBJ=<subject>
 $EV:4012,BOOT,cause=por,prev_fault=0
 $BOOT:READY,UP=4200
 ```
+
+Until the control thread starts (`control_init`, shortly before
+`$BOOT:READY`) nothing may move the car. Commands that can (`$ESC:`, `$SRV:`,
+`$SRVCAL:`, `$DRV:`, `$DRVEN`, `$START`, `$MONITOR`, `$TEST:`, `$RECOVER`) are
+answered `$NAK:not_ready` and do nothing, and the OLED menu gets the same
+reply for START, tests and SNS-recover. Nothing would release a raw hold or
+tick a mode before then, and the first-boot ESC calibration may still be
+running. `$STOP`, `$DRVOFF`, `$GET`/`$SET` and the read-only diagnostics work
+from the start. Battery cutoff is also only evaluated once the control thread
+runs, so a low battery during boot is not yet acted on.
+
+The first-boot ESC calibration (about 7 s, only while `CAL=0`) reports
+`$T:CAL,phase=esc_max|esc_min|esc_neutral|done` and then `$TDONE:cal`, like
+`$TEST:cal`. Any stop source (`$STOP`, `$DRVOFF`, menu STOP, encoder, ...)
+during it writes neutral to the ESC at once and no further calibration pulse
+is written afterwards. The run ends with `$T:CAL,phase=aborted` (no
+`$TDONE:cal`), `CAL=1` is neither applied nor saved and the next boot
+calibrates again. `$TEST:cal` aborts the same way. The abort ends at a commit
+point right after the final neutral phase: `CAL=1` is applied and saved only
+if no stop arrived before it, and a stop after it leaves the calibration
+completed (`done`, `CAL=1` saved, ESC neutral), so the reported result always
+matches the saved state. A stop is honoured only while the calibration
+runs, or in the tiny window between reading the epoch and claiming the run
+(then `phase=aborted` is reported). A `$STOP` sent earlier in boot does not
+suppress the calibration; this is deliberate, because the web UI may send
+`$STOP` on connect. If `CAL=1` cannot be saved (NVS failure) the run reports
+`$T:CAL,phase=save_failed`, no `$TDONE:cal`, and `CAL` returns to its previous
+value. Battery cutoff is not evaluated
+during first-boot calibration (control thread not started); that is tracked
+separately.
 
 `$EV:..,BOOT` is sent in every build (also race). `cause` is one of
 `watchdog`, `software`, `pin`, `por`, `brownout`, `debug`, `other`;

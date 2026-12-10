@@ -663,8 +663,11 @@ static void test_reactive(void)
 
 /* ─── Test: calibration ───────────────────────────────────────────────────── */
 
-/* Same max → min → neutral sequence as car_run_calibration() (boot path),
- * but cancellable: an interrupted run saves nothing and restores CAL. */
+/* ESC calibration max → min → neutral, shared by $TEST:cal and the first-boot
+ * path (tests_run_boot_calibration). Caller owns the test_guard token, so a
+ * stop source cancels it: the stop writes neutral under control's mutex, every
+ * further write here is refused, an interrupted run saves nothing and
+ * restores CAL, and $T:CAL,phase=aborted is reported (no $TDONE). */
 static void test_cal(void)
 {
 	static const struct {
@@ -682,19 +685,52 @@ static void test_cal(void)
 	settings_apply("CAL=0");
 	for (size_t i = 0; i < ARRAY_SIZE(steps); i++) {
 		wifi_cmd_printf("$T:CAL,phase=%s\n", steps[i].phase);
-		if (!test_write_esc_us(steps[i].us) || !test_sleep_ms(steps[i].ms)) {
-			if (cfg.calibrated)
-				settings_apply("CAL=1");
-			return;
-		}
+		if (!test_write_esc_us(steps[i].us) || !test_sleep_ms(steps[i].ms))
+			goto aborted;
 	}
+	/* Final neutral, then the commit point: CAL=1 is applied only after a
+	 * stop can no longer abort the run. A stop after this still leaves the
+	 * ESC neutral (the stop source wrote it) but the run is done and saved. */
+	if (!test_write_esc_us(NEUTRAL_SPEED) || !test_guard_commit())
+		goto aborted;
 
-	settings_apply("CAL=1");
-	settings_save();
+	if (!settings_apply("CAL=1") || !settings_save()) {
+		/* Not persisted: RAM goes back, and the wire must not say done. */
+		settings_apply(cfg.calibrated ? "CAL=1" : "CAL=0");
+		LOG_ERR("ESC calibration: saving CAL failed");
+		wifi_cmd_send("$T:CAL,phase=save_failed\n");
+		return;
+	}
 
 	wifi_cmd_send("$T:CAL,phase=done\n");
 	wifi_cmd_send("$TDONE:cal\n");
 	buzzer_play(BUZZER_CAL_DONE);
+	return;
+
+aborted:
+	if (cfg.calibrated)
+		settings_apply("CAL=1");
+	wifi_cmd_send("$T:CAL,phase=aborted\n");
+}
+
+/* First boot, main thread, before control_init() (so the control_ready gate
+ * and control_try_begin_test() cannot be used): claim the same token
+ * directly. Every stop source reaches test_guard_cancel() through
+ * neutralize_locked(), so a stop aborts the calibration like a $TEST:cal. */
+void tests_run_boot_calibration(void)
+{
+	if (!test_guard_begin(test_guard_epoch())) {
+		/* A stop landed after the epoch read, or a test owns the token. */
+		LOG_WRN("ESC calibration not started: stop or test in progress");
+		wifi_cmd_send("$T:CAL,phase=aborted\n");
+		return;
+	}
+	test_cal();
+	const char *src = test_guard_end();
+	if (src)
+		LOG_WRN("ESC calibration aborted by %s", src);
+	else
+		LOG_INF("ESC calibration complete");
 }
 
 /* ─── Dispatcher ──────────────────────────────────────────────────────────── */

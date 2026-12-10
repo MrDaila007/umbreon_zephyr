@@ -51,6 +51,8 @@ static int64_t last_drv_ms;
 /* Raw $ESC/$SRV output is held 500 ms from the last command (UMB-10). */
 static bool raw_hold;
 static int64_t last_raw_ms;
+/* Set by control_init() once both threads exist; guarded by start_state_mutex. */
+static bool control_ready;
 
 enum control_start_state {
 	CTRL_START_IDLE = 0,
@@ -1075,7 +1077,18 @@ void control_init(void)
 			CONFIG_APP_CONTROL_PRIORITY, 0, K_NO_WAIT);
 	k_thread_name_set(&control_thread_data, "control");
 
+	k_mutex_lock(&start_state_mutex, K_FOREVER);
+	control_ready = true;
+	k_mutex_unlock(&start_state_mutex);
 	LOG_INF("Control thread created");
+}
+
+bool control_is_ready(void)
+{
+	k_mutex_lock(&start_state_mutex, K_FOREVER);
+	bool ready = control_ready;
+	k_mutex_unlock(&start_state_mutex);
+	return ready;
 }
 
 bool control_is_running(void)
@@ -1092,8 +1105,8 @@ bool control_request_start(void)
 {
 	bool accepted = false;
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	if (start_state == CTRL_START_IDLE && !recovery_pending && !recovery_active &&
-	    !cutoff_active && !test_guard_running()) {
+	if (control_ready && start_state == CTRL_START_IDLE && !recovery_pending &&
+	    !recovery_active && !cutoff_active && !test_guard_running()) {
 		neutralize_locked();
 		start_state = CTRL_START_COUNTDOWN;
 		start_cancel_requested = false;
@@ -1153,7 +1166,7 @@ void control_cmd_start(void)
 void control_cmd_monitor(void)
 {
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = !recovery_pending && !recovery_active && !cutoff_active &&
+	bool ok = control_ready && !recovery_pending && !recovery_active && !cutoff_active &&
 		  !test_guard_running();
 	if (ok) {
 		neutralize_locked();
@@ -1200,9 +1213,9 @@ bool control_is_busy(void)
 bool control_try_begin_test(uint32_t epoch)
 {
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = start_state == CTRL_START_IDLE && !monitor_mode && !drv_enabled &&
-		  !manual_mode && !recovery_pending && !recovery_active && !cutoff_active &&
-		  !raw_hold && test_guard_begin(epoch);
+	bool ok = control_ready && start_state == CTRL_START_IDLE && !monitor_mode &&
+		  !drv_enabled && !manual_mode && !recovery_pending && !recovery_active &&
+		  !cutoff_active && !raw_hold && test_guard_begin(epoch);
 	k_mutex_unlock(&start_state_mutex);
 	return ok;
 }
@@ -1224,7 +1237,8 @@ bool control_set_manual(int steer, float speed)
 	if (steer < -1000 || steer > 1000 || !isfinite(speed) || speed < 0 || speed > 5)
 		return false;
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = drv_enabled && !recovery_pending && !recovery_active && !cutoff_active;
+	bool ok = control_ready && drv_enabled && !recovery_pending && !recovery_active &&
+		  !cutoff_active;
 	if (ok) {
 		mode_generation++;
 		manual_steer = steer;
@@ -1240,8 +1254,8 @@ bool control_set_manual(int steer, float speed)
 bool control_set_drv_enabled(bool enabled)
 {
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = !enabled || (!recovery_pending && !recovery_active && !cutoff_active &&
-			       !test_guard_running());
+	bool ok = !enabled || (control_ready && !recovery_pending && !recovery_active &&
+			       !cutoff_active && !test_guard_running());
 	if (ok) {
 		neutralize_locked();
 		drv_enabled = enabled;
@@ -1253,7 +1267,7 @@ bool control_set_drv_enabled(bool enabled)
 bool control_request_recovery(void)
 {
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = !recovery_pending && !recovery_active;
+	bool ok = control_ready && !recovery_pending && !recovery_active;
 	if (ok) {
 		stop_locked("recover");
 		recovery_pending = true;
@@ -1270,7 +1284,7 @@ bool control_request_recovery(void)
 static bool bench_write(bool esc, int value)
 {
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = !recovery_pending && !recovery_active && !cutoff_active &&
+	bool ok = control_ready && !recovery_pending && !recovery_active && !cutoff_active &&
 		  start_state == CTRL_START_IDLE && !drv_enabled && !manual_mode &&
 		  !monitor_mode && !test_guard_running();
 	if (ok) {

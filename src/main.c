@@ -144,7 +144,7 @@ int main(void)
 	struct car_settings cfg;
 	settings_get_copy(&cfg);
 	if (!cfg.calibrated) {
-		car_run_calibration(); /* ~7 s, before the watchdog starts */
+		tests_run_boot_calibration(); /* ~7 s, cancellable, before the watchdog */
 	} else {
 		/* Allow ESC to arm and sensors to start */
 		k_msleep(3700);

@@ -48,6 +48,3 @@ void car_pid_reset(void);
 /* Fatal-error handler only: ESC then servo to neutral via direct PWM
  * cycle writes. No locks, no logging; safe with interrupts locked. */
 void car_failsafe_neutral(void);
-
-/* ESC calibration: max → min → neutral */
-void car_run_calibration(void);

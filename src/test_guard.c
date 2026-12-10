@@ -19,6 +19,7 @@ static K_SEM_DEFINE(cancel_sem, 0, 1);
 static atomic_t epoch;     /* advanced by every cancel */
 static atomic_t active;    /* the test thread owns the token */
 static atomic_t cancelled; /* a stop source hit the running test */
+static atomic_t committed; /* test passed its commit point (test_guard_commit) */
 static const char *cancel_src; /* guard_mutex; string literal */
 
 uint32_t test_guard_epoch(void)
@@ -32,6 +33,7 @@ bool test_guard_begin(uint32_t queued_epoch)
 	bool ok = !atomic_get(&active) && (uint32_t)atomic_get(&epoch) == queued_epoch;
 	if (ok) {
 		atomic_set(&cancelled, 0);
+		atomic_set(&committed, 0);
 		cancel_src = NULL;
 		k_sem_reset(&cancel_sem);
 		atomic_set(&active, 1);
@@ -55,11 +57,25 @@ void test_guard_cancel(const char *src)
 const char *test_guard_end(void)
 {
 	k_mutex_lock(&guard_mutex, K_FOREVER);
-	const char *src = atomic_get(&cancelled) ? cancel_src : NULL;
+	/* A cancel after the commit point still neutralized the car, but the
+	 * test finished: it is not reported as cancelled. */
+	const char *src = atomic_get(&cancelled) && !atomic_get(&committed) ? cancel_src : NULL;
 	atomic_set(&active, 0);
 	atomic_set(&cancelled, 0);
+	atomic_set(&committed, 0);
 	k_mutex_unlock(&guard_mutex);
 	return src;
+}
+
+bool test_guard_commit(void)
+{
+	k_mutex_lock(&guard_mutex, K_FOREVER);
+	bool ok = test_guard_running();
+	if (ok) {
+		atomic_set(&committed, 1);
+	}
+	k_mutex_unlock(&guard_mutex);
+	return ok;
 }
 
 bool test_guard_active(void)

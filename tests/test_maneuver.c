@@ -631,11 +631,13 @@ static void timeout_thread_case(void)
 		timeout_thread(NULL, NULL, NULL);
 	fake_wait_hook = NULL;
 	assert(esc == 0 && !drv_enabled);
-	control_init();
+	/* Created once by control_init() in main(). */
+	assert(control_is_ready());
 	assert(timeout_thread_data.priority == 1 && timeout_thread_data.stack == 2048);
 }
 int main(void)
 {
+	control_init(); /* actuator entry points are refused until control is up */
 	drive_and_timeout();
 	stale_work_cases();
 	safety_modes();

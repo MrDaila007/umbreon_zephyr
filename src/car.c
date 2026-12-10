@@ -321,37 +321,3 @@ void car_pid_control(void)
 	esc_val = CLAMP(esc_val, NEUTRAL_SPEED, c.max_speed);
 	esc_set_us(esc_val);
 }
-
-/* ─── ESC Calibration ─────────────────────────────────────────────────────── */
-/* Port of run_calibration() from Umbreon_roborace.ino:1030-1057 */
-
-/* Runs on the main thread at first boot, before the control thread and the
- * watchdog start. It never feeds the watchdog. $TEST:cal runs the same
- * sequence through the cancellable test guard (tests.c). */
-void car_run_calibration(void)
-{
-	extern void wifi_cmd_send(const char *str);
-
-	LOG_INF("ESC calibration: max signal");
-	wifi_cmd_send("$T:CAL,phase=esc_max\n");
-	esc_set_us(2000);
-	k_msleep(3000);
-
-	LOG_INF("ESC calibration: min signal");
-	wifi_cmd_send("$T:CAL,phase=esc_min\n");
-	esc_set_us(1000);
-	k_msleep(3000);
-
-	LOG_INF("ESC calibration: neutral");
-	wifi_cmd_send("$T:CAL,phase=esc_neutral\n");
-	esc_set_us(NEUTRAL_SPEED);
-	k_msleep(1000);
-
-	settings_apply("CAL=1");
-	settings_save();
-
-	wifi_cmd_send("$T:CAL,phase=done\n");
-	wifi_cmd_send("$TDONE:cal\n");
-	buzzer_play(BUZZER_CAL_DONE);
-	LOG_INF("ESC calibration complete");
-}

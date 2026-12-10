@@ -5,8 +5,22 @@
 #define CONFIG_APP_BLACKBOX 1
 #include <fake_zephyr.h>
 #include "../src/control.c"
-#include "../src/tests.c"
 #include "../src/test_guard.c"
+/* Inject a stop exactly between the final neutral write and the commit. */
+static void (*commit_hook)(void);
+static _Atomic bool after_stop;
+static bool test_guard_commit_hooked(void)
+{
+	if (commit_hook) {
+		void (*hook)(void) = commit_hook;
+		commit_hook = NULL;
+		hook();
+		after_stop = true;
+	}
+	return test_guard_commit();
+}
+#define test_guard_commit test_guard_commit_hooked
+#include "../src/tests.c"
 #include "../src/async_cmd.c"
 #include "../src/debug_trace.c"
 #include <stdarg.h>
@@ -21,7 +35,6 @@ static int settings_saves;
 /* ── Car boundary: every actuator write is recorded. After a stop source
  * has returned (after_stop), any further write is a violation. ── */
 static _Atomic int esc_us = NEUTRAL_SPEED, steer_out, writes, violations;
-static _Atomic bool after_stop;
 static void note_write(void)
 {
 	atomic_fetch_add(&writes, 1);
@@ -78,10 +91,18 @@ bool settings_apply(const char *args)
 		return false;
 	return true;
 }
+static void (*save_hook)(void);
+static bool save_ok = true;
 bool settings_save(void)
 {
 	settings_saves++;
-	return true;
+	if (save_hook) { /* a stop source lands while the flash write runs */
+		void (*hook)(void) = save_hook;
+		save_hook = NULL;
+		hook();
+		after_stop = true;
+	}
+	return save_ok;
 }
 /* ── Sensing ── */
 float taho_get_speed(void)
@@ -264,6 +285,9 @@ static void reset(void)
 	writes = violations = 0;
 	after_stop = false;
 	stop_action = NULL;
+	commit_hook = NULL;
+	save_hook = NULL;
+	save_ok = true;
 	stop_at = stop_time = 0;
 	sleeps = 0;
 	settings_saves = 0;
@@ -508,8 +532,173 @@ static void stop_from_other_thread(void)
 	}
 }
 
+/* Before control_init() no thread enforces the 500 ms raw/manual hold or
+ * ticks the modes (UMB-39): every actuator entry is refused, stop paths
+ * still work, and the same calls succeed once control is up. */
+static void refuse_actuators_before_control_init(void)
+{
+	settings_defaults(&config);
+	config.calibrated = true;
+	writes = 0;
+	assert(!control_is_ready());
+	assert(!control_bench_esc(1600) && !control_bench_servo(90));
+	assert(!control_set_drv_enabled(true));
+	/* Only readiness may differ: drv_enabled set, everything else idle, so
+	 * this refusal can come from nothing but the control_ready term. */
+	drv_enabled = true;
+	assert(!control_set_manual(0, 1.0f));
+	assert(!manual_mode);
+	drv_enabled = false;
+	assert(!control_request_recovery());
+	assert(!recovery_pending && !recovery_active);
+	assert(!control_request_start());
+	control_cmd_monitor();
+	assert(!control_is_monitor());
+	assert(!control_try_begin_test(test_guard_epoch()));
+	assert(writes == 0 && esc_us == NEUTRAL_SPEED);
+	/* Disabling is always allowed (it only writes neutral). */
+	assert(control_set_drv_enabled(false) && esc_us == NEUTRAL_SPEED);
+
+	control_init();
+	assert(control_is_ready());
+	assert(control_bench_esc(1600) && esc_us == 1600);
+	control_cmd_stop("test");
+	assert(esc_us == NEUTRAL_SPEED);
+	drv_enabled = true;
+	assert(control_set_manual(0, 1.0f));
+	control_cmd_stop("test");
+	assert(control_request_recovery());
+	recovery_pending = false;
+}
+
+/* First-boot ESC calibration (main thread, before control_init) runs under
+ * the test_guard token: every stop source puts the ESC to neutral at once,
+ * nothing is written afterwards, CAL=1 is neither applied nor saved. */
+static void boot_calibration_normal(void)
+{
+	reset();
+	config.calibrated = false;
+	tests_run_boot_calibration();
+	assert(config.calibrated && settings_saves == 1);
+	assert(logged("$T:CAL,phase=done\n") && logged("$TDONE:cal\n"));
+	assert(!logged("phase=aborted"));
+	assert(esc_us == NEUTRAL_SPEED && violations == 0 && !tests_is_active());
+}
+
+static void boot_calibration_stopped(const char *label, void (*action)(void), int64_t after_ms)
+{
+	reset();
+	config.calibrated = false;
+	stop_at = k_uptime_get() + after_ms;
+	stop_action = action;
+	tests_run_boot_calibration();
+	if (!after_stop || violations || esc_us != NEUTRAL_SPEED || config.calibrated ||
+	    settings_saves || fake_now_ms != stop_time || tests_is_active() ||
+	    !logged("$T:CAL,phase=aborted\n") || logged("$TDONE:") || logged("phase=done")) {
+		fprintf(stderr, "boot cal stop '%s' @%lld: after=%d viol=%d esc=%d cal=%d saves=%d "
+			"now=%lld stop=%lld log:\n%s\n", label, (long long)after_ms,
+			(int)after_stop, (int)violations, (int)esc_us, config.calibrated,
+			settings_saves, (long long)fake_now_ms, (long long)stop_time, tx_log);
+		assert(0);
+	}
+}
+
+static void boot_calibration_abort(void)
+{
+	static const struct {
+		const char *label;
+		void (*action)(void);
+	} sources[] = {{"wifi", stop_wifi},
+		       {"menu", stop_menu},
+		       {"drvoff", stop_drvoff}}; /* cutoff/recovery live in control_step */
+	static const int64_t points[] = {1000, 4000, 6500}; /* max, min, neutral phase */
+
+	boot_calibration_normal();
+	for (size_t i = 0; i < ARRAY_SIZE(sources); i++)
+		for (size_t j = 0; j < ARRAY_SIZE(points); j++)
+			boot_calibration_stopped(sources[i].label, sources[i].action, points[j]);
+}
+
+/* Commit point: a stop before it aborts with nothing applied or saved (CAL=1
+ * never visible); a stop after it, even during the flash save, leaves the
+ * calibration completed so the wire matches the saved state. */
+static bool cal_visible_early; /* CAL=1 seen before the commit */
+static void probe_cal(void)
+{
+	if (config.calibrated)
+		cal_visible_early = true;
+	stop_wifi();
+}
+static void boot_calibration_commit_point(void)
+{
+	reset();
+	config.calibrated = false;
+	cal_visible_early = false;
+	commit_hook = probe_cal;
+	tests_run_boot_calibration();
+	assert(after_stop && !cal_visible_early);
+	assert(!config.calibrated && settings_saves == 0 && esc_us == NEUTRAL_SPEED);
+	assert(violations == 0 && logged("$T:CAL,phase=aborted\n") && !logged("$TDONE:"));
+
+	reset();
+	config.calibrated = false;
+	save_hook = stop_wifi;
+	tests_run_boot_calibration();
+	assert(after_stop && config.calibrated && settings_saves == 1);
+	assert(esc_us == NEUTRAL_SPEED && violations == 0 && !tests_is_active());
+	assert(logged("$T:CAL,phase=done\n") && logged("$TDONE:cal\n"));
+	assert(!logged("phase=aborted"));
+
+	/* $TEST:cal: committed run ends as 'end', not 'cancelled'. */
+	reset();
+	config.calibrated = false;
+	save_hook = stop_wifi;
+	run_test("cal");
+	assert(config.calibrated && settings_saves == 1 && logged("$TDONE:cal\n"));
+	assert(logged(",TEST,name=cal,state=end") && !logged("state=cancelled"));
+	/* ... and a stop before the commit is cancelled with nothing saved. */
+	reset();
+	config.calibrated = false;
+	commit_hook = stop_wifi;
+	run_test("cal");
+	assert(!config.calibrated && settings_saves == 0 && logged("phase=aborted"));
+	assert(logged("state=cancelled,src=wifi"));
+
+	/* NVS write fails: save_failed, no done/$TDONE, CAL restored. */
+	reset();
+	config.calibrated = false;
+	save_ok = false;
+	tests_run_boot_calibration();
+	assert(!config.calibrated && settings_saves == 1 && esc_us == NEUTRAL_SPEED);
+	assert(logged("$T:CAL,phase=save_failed\n"));
+	assert(!logged("phase=done") && !logged("$TDONE:") && !logged("phase=aborted"));
+	reset();
+	config.calibrated = true; /* $TEST:cal on a calibrated car keeps CAL=1 */
+	save_ok = false;
+	run_test("cal");
+	assert(config.calibrated && settings_saves == 1);
+	assert(logged("$T:CAL,phase=save_failed\n"));
+	assert(!logged("phase=done") && !logged("$TDONE:"));
+	reset();
+	config.calibrated = false;
+	save_ok = false;
+	run_test("cal");
+	assert(!config.calibrated && logged("phase=save_failed") && !logged("$TDONE:"));
+
+	/* Token already taken (stop/queue raced the claim): reported, not silent. */
+	reset();
+	config.calibrated = false;
+	assert(test_guard_begin(test_guard_epoch()));
+	tests_run_boot_calibration();
+	assert(logged("$T:CAL,phase=aborted\n") && !logged("$TDONE:") && settings_saves == 0);
+	(void)test_guard_end();
+}
+
 int main(void)
 {
+	refuse_actuators_before_control_init();
+	boot_calibration_abort();
+	boot_calibration_commit_point();
 	stop_cancels_motor_tests();
 	other_stop_sources();
 	queue_purge();
@@ -517,7 +706,9 @@ int main(void)
 	refuse_modes_during_test();
 	stop_from_other_thread();
 	assert(queued_start_ran);
-	puts("PASS production $TEST guard: STOP/menu/cutoff/recovery/DRVOFF cancel every test "
+	puts("PASS production $TEST guard: actuators and recovery refused before control_init, "
+	     "boot ESC calibration aborts on every stop source, "
+	     "STOP/menu/cutoff/recovery/DRVOFF cancel every test "
 	     "immediately, no write after stop, queue purge, stale epoch, idle-only start, "
 	     "name table, mode entry refused, cross-thread stop");
 }

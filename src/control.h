@@ -27,6 +27,12 @@ bool control_set_manual(int steer, float speed);
 bool control_set_drv_enabled(bool enabled);
 
 bool control_request_recovery(void);
+/* True once control_init() has started the control and manual-timeout
+ * threads (just before $BOOT:READY). Until then every actuator entry point
+ * ($ESC/$SRV/$SRVCAL, $DRVEN/$DRV, start, MONITOR, $TEST) is refused: no
+ * thread would release a raw hold, and first-boot ESC calibration may still
+ * be running (UMB-39). Stopping is always allowed. */
+bool control_is_ready(void);
 /* Recovery, battery cutoff or a running $TEST: motion starts are refused. */
 bool control_is_busy(void);
 /* $TEST start (wifi_async): idle, no cutoff, no test running and no stop
