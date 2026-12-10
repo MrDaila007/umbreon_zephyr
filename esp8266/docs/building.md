@@ -112,9 +112,9 @@ Key settings in `sdkconfig.defaults`:
 | Setting | Value | Reason |
 |---------|-------|--------|
 | CPU frequency | 160 MHz | Maximum for ESP8266 |
-| lwIP max sockets | 10 | 3 server + 4 WS + 1 TCP + headroom |
+| lwIP max sockets | 10 | 2 listeners + 4 WS + HTTP client + headroom |
 | mbedTLS SHA-1 | Enabled | Required for WebSocket handshake |
-| Log level | INFO | Change to WARN for production |
+| Log level | ERROR | UART0 is the car link; logs must not reach the car |
 | Flash size | 2 MB | Wemos D1 Mini default |
 | Flash mode | DIO | Compatible with most boards |
 | Partition | Single-app | No OTA |

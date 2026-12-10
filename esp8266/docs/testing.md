@@ -126,12 +126,11 @@ test/
 Socket mocks replacing `send()`/`recv()` to test:
 - Full WebSocket handshake flow
 - Frame decode with masking
-- TCP line parsing and command dispatch
+- Command framing and `$STOP` priority through the UART task
 
 ### Tier 3: On-Target Smoke Tests (planned)
 
 Python scripts connecting to real hardware:
-- TCP telnet session
 - HTTP GET verification
 - WebSocket multi-client broadcast
 - RSSI query

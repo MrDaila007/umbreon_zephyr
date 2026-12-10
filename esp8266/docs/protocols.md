@@ -1,190 +1,98 @@
-# Protocols
+# Bridge Protocols
 
-## UART Protocol
+The ESP8266 is a transparent line bridge between the car (RP2350, UART) and
+browser clients (WebSocket). It does not interpret car commands or replies.
 
-Line-based text protocol over UART0 at 115200 baud, 8N1. Lines are delimited by `\r\n` (CR/LF).
+**The car command set** (`$START`, `$SET`, `$DRV`, `$SRVCAL`, `$TEST:*`, replies,
+telemetry formats, settings keys) **is documented once, in
+[`docs/wifi-protocol.md`](../../docs/wifi-protocol.md)** at the repository root.
+This file covers only what the bridge itself does. Constants are from
+`include/app_config.h`.
 
-### Inbound (Pico -> ESP)
+## UART (car link)
 
-#### Telemetry Lines
+UART0, 115200 baud, 8N1 (`UART_NUM`, `UART_BAUD`).
 
-Format: `ms,s0,s1,s2,s3[,s4,s5],steer,speed,target[,yaw,heading]`
+### Car → ESP (lines to clients)
 
-Fields are comma-separated integers. The number of sensor fields varies (4 or 6 distance sensors).
+- Bytes are split into lines on `\n`; `\r` is dropped and empty lines are skipped.
+- A line longer than 511 characters (`UART_LINE_SIZE` 512) is cut to 511; the
+  rest of that line up to `\n` is discarded.
+- Each line goes to the WebSocket broadcast queue (`Q_LINE_DEPTH`, 8 lines,
+  non-blocking). If the WebSocket task falls behind, new lines are dropped.
+- On a UART FIFO/ring overflow the input is flushed and the bridge broadcasts
+  `# DATA_LOSS`.
 
-#### Status Messages
+Lines the bridge handles itself and does **not** forward to clients:
 
-| Message | Description |
-|---------|-------------|
-| `# Mode: STA\|AP` | WiFi mode header |
-| `# SSID: <name>` | Connected network name |
-| `# IP: <addr>` | Assigned IP address |
-| `# RSSI: <dBm>` | Signal strength (STA only) |
+| Line from car | Bridge action |
+|---------------|---------------|
+| `#WIFISTATUS` | Replies on UART with the `# Mode:` / `# SSID:` / `# IP:` / `# RSSI:` / `# Status:` block ([status poll](../../docs/wifi-protocol.md#status-poll)) |
+| `$WIFICFG:<hex>` | Decrypts and stores WiFi credentials, replies `$WIFICFG:ACK` or `$WIFICFG:NAK` ([credential provisioning](../../docs/wifi-protocol.md#credential-provisioning)) |
 
-#### Responses
+### ESP → car (commands from clients)
 
-| Message | Description |
-|---------|-------------|
-| `$STS:RUN` | Car is running (autonomous) |
-| `$STS:STOP` | Car is stopped |
-| `$STS:MONITOR` | Monitor mode (sensors + servo, no motor) |
-| `$STS:STARTING` | Countdown active (5 s before autonomous) |
-| `$PONG` | Response to `$PING` |
-| `$ACK` | Command accepted |
-| `$NAK:<msg>` | Command rejected with reason |
-| `$CFG:<params>` | Configuration values response |
-| `$T:<data>` | Test output |
-| `$TR:<data>` | Test result data |
-| `$TDONE:<name>` | Test complete |
-| `$BAT:<voltage>` | Battery voltage |
-| `$BOOT:SNS=...,FW=...,RST=...,SUBJ=...` | Firmware boot metadata |
-| `$RSSI:<dBm>` | WiFi signal strength |
-| `$RUN:<state>,<stuck>,<turns>,<clear>,<diff>` | Run sub-state telemetry (every 200 ms) |
-| `$L:<text>` | Debug log line (when `$LOG:ON` active) |
-| `$DIAG:<params>` | Diagnostics response |
-| `$SNS:<params>` | Sensor details response |
-| `$IMU:<params>` | IMU status response |
-| `$PID:<params>` | PID controller state |
-| `$SYS:<params>` | System info response |
-| `$TRK:<data>` | Track data |
-| `$TDONE:<info>` | Track operation complete |
+- Each command is written as `<command>\r\n` in one `uart_write_bytes` call, so
+  nothing can land between a command and its line ending.
+- Trailing `\r`/`\n` from the client are stripped first. Commands that are empty
+  or contain an embedded `\r`, `\n` or NUL are dropped.
+- Commands up to 511 characters pass, the same limit as the car's line reader.
+- **`$STOP` has priority.** It skips the command queue: the WebSocket task sets
+  a flag and the UART task sends `\r\n$STOP\r\n` before any queued command, and
+  checks again between queued commands. The leading `\r\n` ends any partial
+  line the car may be holding. Several `$STOP`s that arrive before the UART task
+  runs are sent once.
+- Other commands go through a queue of `Q_CMD_DEPTH` (4) entries. When it is
+  full the command is dropped and counted in `g_cmd_drops`. The UART task drains
+  the queue after every UART receive event and at least every 50 ms.
 
-### Outbound (ESP -> Pico)
+Command the bridge answers itself (not sent to the car):
 
-#### Control Commands
+| Command from client | Reply to clients |
+|---------------------|------------------|
+| `$RSSI` | `$RSSI:<dBm>` of the ESP's WiFi link |
 
-| Command | Description |
-|---------|-------------|
-| `$START` | Start autonomous driving (5 s countdown) |
-| `$STOP` | Stop car |
-| `$MONITOR` | Monitor mode (sensors + servo, no motor) |
-| `$PING` | Connectivity check |
-| `$STATUS` | Request status (`$STS:RUN/STOP/MONITOR/STARTING`) |
-| `$GET` | Request configuration |
-| `$SET:<params>` | Set configuration parameters |
-| `$SAVE` | Save config to flash |
-| `$LOAD` | Load config from flash |
-| `$RST` | Reset to defaults |
-| `$BAT` | Request battery voltage |
-| `$BEEP` | Play default piezo buzzer chime |
-| `$BEEP:<freq>,<ms>` | Play buzzer tone, clamped by firmware |
-| `$DIAG` | Request diagnostics |
-| `$SNS` | Request sensor details |
-| `$IMU` | Request IMU status |
-| `$PID` | Request PID state |
-| `$SYS` | Request system info |
-| `$LOG:ON` | Enable debug log forwarding (`$L:` prefix) |
-| `$LOG:OFF` | Disable debug log forwarding |
-| `$HELP` | List available commands |
+## HTTP server (port 80)
 
-#### Test Commands
+- Any `GET` returns `200 OK` with the single-page UI (`PAGE_HTML` from
+  `main/web_ui.cpp`, about 53 KB), streamed in 1 KB chunks (`HTTP_CHUNK_SIZE`).
+- Other methods return `405 Method Not Allowed`.
+- Request headers are read with a 3 s timeout; only the method is checked.
 
-| Command | Description |
-|---------|-------------|
-| `$TEST:lidar` | LiDAR sensor test |
-| `$TEST:servo` | Servo test |
-| `$TEST:esc` | ESC test |
-| `$TEST:speed` | Speed test |
-| `$TEST:autotune` | PID autotune |
-| `$TEST:cal` | Calibration mode |
+## WebSocket server (port 81)
 
-#### Manual Drive
-
-| Command | Description |
-|---------|-------------|
-| `$DRVEN` | Enable manual drive mode |
-| `$DRVOFF` | Disable manual drive mode |
-| `$DRV:<steer>,<speed>` | Set steering and speed |
-
-#### Servo / ESC Calibration
-
-| Command | Description |
-|---------|-------------|
-| `$SRV:<angle>` | Move servo to angle |
-| `$ESC:<microseconds>` | Set ESC pulse width |
-
-#### Track Commands
-
-| Command | Description |
-|---------|-------------|
-| `$TRK:LEARN` | Start track learning |
-| `$TRK:STOP` | Stop track learning |
-| `$TRK:SAVE` | Save track |
-| `$TRK:LOAD` | Load track |
-| `$TRK:RACE` | Start race mode |
-| `$TRK:GET` | Get track data |
-| `$TRK:CLEAR` | Clear track data |
-| `$TRK:STATUS` | Get track status |
-
-### Local Interception
-
-These commands from the Pico are handled by the ESP locally (not forwarded to network clients):
-
-| Command | Response |
-|---------|----------|
-| `#WIFISTATUS` | WiFi status block (`# Mode:`, `# SSID:`, `# IP:`, `# RSSI:`) |
-| `$RSSI` | `$RSSI:<dBm>` value |
-
-## TCP Server (Port 23)
-
-Telnet-like plaintext protocol. One client at a time.
+RFC 6455, text frames only.
 
 ### Connection
 
-- New connections displace existing ones (the old client is disconnected)
-- On connect, server sends a banner with WiFi mode, SSID, and IP
-- 10ms select timeout for non-blocking operation
+- Handshake: `GET` with `Upgrade: websocket` and `Sec-WebSocket-Key`, answered
+  with `101 Switching Protocols` and `Sec-WebSocket-Accept`. Headers must arrive
+  within 5 s (`WS_HS_TIMEOUT_MS`).
+- Up to 4 clients at once (`WS_MAX_CLIENTS`); a fifth connection is closed.
+- After the handshake the bridge sends `# Umbreon WiFi Bridge — connected`.
 
-### Data Flow
+### Client → bridge
 
-- **Server -> Client**: Telemetry lines from UART (one per line)
-- **Client -> Server**: Command strings, queued to `g_cmd_queue` for UART TX
+- Masked text frames; each frame is one command, forwarded as described in
+  [ESP → car](#esp--car-commands-from-clients).
+- A frame of 512 bytes or more (`CMD_SIZE`) is drained and the client is closed
+  with status 1009 (message too big).
+- A close frame (opcode 0x08) or a read error removes the client.
 
-## HTTP Server (Port 80)
+### Bridge → client
 
-Stateless HTTP/1.0 server.
+- Every forwarded car line goes to every client as one unmasked text frame
+  (frame buffer: 511-character line plus header).
+- Sends are non-blocking. If a client's socket buffer is full (for example
+  during a `$DBG:2` stream or a `$BBOX` dump), the line is dropped for that
+  client only and counted in `g_ws_frame_drops`; the connection and its `$DRV`
+  stream stay open.
+- A partially sent frame is finished with a blocking send (200 ms timeout).
+  If that fails, or any other send error occurs, the client is closed.
 
-### Endpoints
+## Not provided
 
-| Method | Path | Response |
-|--------|------|----------|
-| GET | `/*` | 200 OK + `PAGE_HTML` (~25 KB, streamed in 1 KB chunks) |
-| Other | `/*` | 405 Method Not Allowed |
-
-- 3-second receive timeout
-- Request headers are drained but not parsed (only method is checked)
-
-## WebSocket Server (Port 81)
-
-RFC 6455 compliant WebSocket server.
-
-### Handshake
-
-Standard HTTP upgrade:
-
-1. Client sends `GET / HTTP/1.1` with `Upgrade: websocket` and `Sec-WebSocket-Key: <base64>`
-2. Server computes `SHA-1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")` -> Base64
-3. Server responds with `101 Switching Protocols` and `Sec-WebSocket-Accept: <hash>`
-
-### Frames
-
-- **Text frames** (opcode 0x01) only, FIN=1
-- **TX** (server -> client): No masking (per RFC)
-- **RX** (client -> server): Masked payloads (unmasked on receive)
-- **Payload length encoding**: <= 125 bytes (1 byte), 126-65535 (2 bytes extended)
-- **Close frame** (opcode 0x08): Server sends close response, disconnects client
-- **Max payload**: 640 bytes (configurable via `WS_FRAME_SIZE`)
-- Oversized frames: Server sends close with status 1009 (message too big)
-
-### Client Management
-
-- Up to 4 concurrent clients (`WS_MAX_CLIENTS`)
-- Client FDs stored in array, protected by `g_ws_clients_mutex`
-- 20ms select timeout for polling
-- Welcome message sent after successful handshake
-- Telemetry broadcast to all connected clients
-
-### Data Flow
-
-- **Server -> Client**: UART telemetry lines as text frames
-- **Client -> Server**: Command strings, queued to `g_cmd_queue`
+- There is no TCP/telnet server. Older documentation described one on port 23;
+  the firmware serves only HTTP (80) and WebSocket (81).
+- `g_cmd_drops` and `g_ws_frame_drops` are internal counters; no command
+  reports them yet.

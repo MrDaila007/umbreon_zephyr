@@ -2,13 +2,12 @@
 
 ESP8266 RTOS WiFi-to-Serial bridge for the Roborace autonomous car platform.
 
-Bridges a Raspberry Pi Pico (UART) to network clients via TCP, HTTP, and WebSocket, providing a real-time web dashboard for monitoring telemetry and controlling the car.
+Bridges a Raspberry Pi Pico (UART) to network clients via HTTP and WebSocket, providing a real-time web dashboard for monitoring telemetry and controlling the car.
 
 ## Features
 
 - **WiFi**: STA with dual-network priority fallback, automatic AP mode
-- **TCP server** (port 23): Single-client telnet-like interface
-- **HTTP server** (port 80): Serves embedded single-page web dashboard (~25 KB)
+- **HTTP server** (port 80): Serves embedded single-page web dashboard (~53 KB)
 - **WebSocket server** (port 81): Up to 4 concurrent clients, RFC 6455 compliant
 - **UART bridge**: Bidirectional line-based protocol at 115200 baud
 - **Status LED**: 4-state blink pattern reflecting WiFi/client/data activity
@@ -57,13 +56,13 @@ Self-hosted GitHub Actions (labels `self-hosted`, `linux`, `embedded`) — см.
 
 ```
 include/            Shared headers (config, state, LED logic)
-main/               Application source (UART, WiFi, TCP, HTTP, WS, LED, Web UI)
+main/               Application source (UART, WiFi, HTTP, WS, LED, Web UI)
 test/               Host-side unit tests (Unity framework)
 docs/               Documentation
   architecture.md   System architecture and task graph
   building.md       Build system and toolchain setup
   configuration.md  All configuration options
-  protocols.md      UART, TCP, HTTP, WebSocket protocol details
+  protocols.md      Bridge behaviour: UART, HTTP, WebSocket (car commands: ../docs/wifi-protocol.md)
   web-ui.md         Web dashboard features
   testing.md        Test strategy and running tests
   hardware.md       Hardware connections and pinout
@@ -77,14 +76,14 @@ docs/               Documentation
               UART0 (Pico)
                   |
             [ uart_task ]  (pri 10)
-             /          \
-   g_line_queue_tcp   g_line_queue_ws
-            |              |
-   [ tcp_server ]    [ ws_server ]   [ http_server ]   [ led_task ]
-     port 23           port 81          port 80          GPIO2
-     1 client        4 clients        stateless         status LED
-            \              /
-             g_cmd_queue
+                  |
+           g_line_queue_ws
+                  |
+            [ ws_server ]   [ http_server ]   [ led_task ]
+              port 81          port 80          GPIO2
+             4 clients        stateless         status LED
+                  |
+     g_cmd_queue + g_stop_pending ($STOP bypasses the queue)
                   |
             [ uart_task ] --> UART TX
 ```

@@ -59,12 +59,11 @@ The Wemos D1 Mini is powered via USB (5V) or the 5V/3.3V pins. When connected to
 
 ## Network Connections
 
-After WiFi is established, the ESP exposes three services:
+After WiFi is established, the ESP exposes two services:
 
 | Service | Port | Protocol |
 |---------|------|----------|
-| TCP (telnet) | 23 | Raw TCP, 1 client |
 | HTTP (web UI) | 80 | HTTP/1.0, stateless |
 | WebSocket | 81 | RFC 6455, up to 4 clients |
 
-Total socket usage: up to 6 active (lwIP configured for 10).
+Total socket usage: up to 6 active (2 listeners, 4 WS clients) (lwIP configured for 10).

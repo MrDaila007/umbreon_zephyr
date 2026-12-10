@@ -16,7 +16,7 @@ Initialization order:
 3. Create queues and mutexes (`shared_state.h` globals)
 4. `wifi_manager_init()` — blocks until WiFi connected or AP started
 5. `uart_driver_init()` — configures UART0
-6. Create tasks: uart, tcp_server, http_server, ws_server, led
+6. Create tasks: uart, http_server, ws_server, led
 
 ## uart_driver.h
 
@@ -43,20 +43,6 @@ int  wifi_manager_get_rssi(void);
 - `wifi_manager_init()`: Initializes WiFi subsystem. Tries STA1 (15s timeout), then STA2, then falls back to AP mode. Blocks until connected.
 - `wifi_manager_format_status()`: Writes a human-readable status block (`# Mode:`, `# SSID:`, `# IP:`, `# RSSI:`) into `buf`. Returns number of bytes written.
 - `wifi_manager_get_rssi()`: Returns current RSSI in dBm (STA mode only, 0 in AP mode).
-
-## tcp_server.h
-
-Single-client TCP server on port 23.
-
-```c
-void tcp_server_task(void *arg);
-```
-
-- Accepts one client at a time (new connections displace old)
-- Sends banner on connect (WiFi status)
-- Reads commands from client -> `g_cmd_queue`
-- Reads telemetry from `g_line_queue_tcp` -> sends to client
-- Updates `g_tcp_has_client` and `g_led_state` on connect/disconnect
 
 ## http_server.h
 
@@ -141,14 +127,15 @@ static inline int led_compute_level(led_state_t state,
 Global queues, flags, and mutexes shared between tasks.
 
 ```c
-extern QueueHandle_t   g_line_queue_tcp;
 extern QueueHandle_t   g_line_queue_ws;
 extern QueueHandle_t   g_cmd_queue;
 extern SemaphoreHandle_t g_ws_clients_mutex;
 
 extern volatile led_state_t g_led_state;
 extern volatile uint32_t    g_last_uart_rx_ms;
-extern volatile bool        g_tcp_has_client;
+extern volatile bool        g_stop_pending;     /* $STOP from a WS client, sent before queued commands */
+extern volatile uint32_t    g_cmd_drops;        /* commands dropped, queue full */
+extern volatile uint32_t    g_ws_frame_drops;   /* lines dropped for a client with a full socket */
 extern volatile bool        g_ws_has_client;
 extern volatile bool        g_wifi_is_sta;
 ```
