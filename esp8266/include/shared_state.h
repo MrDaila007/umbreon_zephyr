@@ -53,5 +53,14 @@ extern volatile uint32_t    g_last_uart_rx_ms;  /* xTaskGetTickCount()*portTICK_
 /* Client presence flag (volatile — written by ws_server, read by led_task) */
 extern volatile bool g_ws_has_client;
 
+/* $STOP from a WS client: set by ws_server, taken by uart_driver before any
+ * queued command (never dropped by a full g_cmd_queue). */
+extern volatile bool g_stop_pending;
+
+/* Diagnostics: commands dropped on a full g_cmd_queue / WS frames dropped on
+ * a full client socket buffer. */
+extern volatile uint32_t g_cmd_drops;
+extern volatile uint32_t g_ws_frame_drops;
+
 /* WiFi mode flag (set once by wifi_manager, read for #WIFISTATUS) */
 extern volatile bool g_wifi_is_sta;

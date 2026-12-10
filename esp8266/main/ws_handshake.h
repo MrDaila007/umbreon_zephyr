@@ -12,9 +12,27 @@
  */
 int ws_do_handshake(int fd);
 
-/* Send a WebSocket text frame (opcode 0x1, FIN=1, no masking).
- * Returns number of bytes sent, or -1 on error. */
+/* Send a WebSocket text frame (opcode 0x1, FIN=1, no masking) as one
+ * send(). On a non-blocking socket a full send buffer drops the frame
+ * (returns 1) instead of killing the client; a partial send is completed
+ * with a short blocking send so the stream stays framed.
+ * Returns 0 sent, 1 dropped (would block), -1 error (caller closes fd). */
 int ws_send_text(int fd, const char *text, uint16_t len);
+
+/* Build a complete unmasked text frame into out. Returns the frame length
+ * or -1 if it does not fit in cap. */
+int ws_build_text_frame(uint8_t *out, int cap, const char *text, uint16_t len);
+
+typedef enum {
+    WS_SEND_OK,      /* whole frame sent */
+    WS_SEND_SKIPPED, /* nothing sent, socket buffer full: drop the frame */
+    WS_SEND_PARTIAL, /* part sent: the rest must follow or the stream breaks */
+    WS_SEND_FAILED,  /* connection error */
+} ws_send_result_t;
+
+/* Classify the result of one send(fd, frame, total): sent = return value,
+ * err = errno when sent < 0. */
+ws_send_result_t ws_classify_send(int sent, int err, int total);
 
 /* Receive one WebSocket frame.
  * On text frame:  copies unmasked payload to out_buf, sets *out_len, returns 0.

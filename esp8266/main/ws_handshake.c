@@ -5,11 +5,12 @@
 #include "mbedtls/sha1.h"
 #include "esp_log.h"
 #include <sys/socket.h>
-#include <errno.h>
+#include <fcntl.h>
 #else
 #include "mocks/mock_esp_log.h"
 #endif
 
+#include <errno.h>
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -217,38 +218,69 @@ int ws_do_handshake(int fd)
 }
 #endif /* !UNIT_TEST */
 
+int ws_build_text_frame(uint8_t *out, int cap, const char *text, uint16_t len)
+{
+    int hdr_len = len <= 125 ? 2 : 4;
+
+    if (cap < hdr_len + (int)len) return -1;
+    out[0] = 0x81; /* FIN=1, opcode=TEXT */
+    if (len <= 125) {
+        out[1] = (uint8_t)len;
+    } else {
+        out[1] = 126;
+        out[2] = (uint8_t)(len >> 8);
+        out[3] = (uint8_t)(len & 0xFF);
+    }
+    memcpy(out + hdr_len, text, len);
+    return hdr_len + (int)len;
+}
+
+ws_send_result_t ws_classify_send(int sent, int err, int total)
+{
+    if (sent == total) return WS_SEND_OK;
+    if (sent >= 0) return WS_SEND_PARTIAL;
+    if (err == EAGAIN || err == EWOULDBLOCK) return WS_SEND_SKIPPED;
+    return WS_SEND_FAILED;
+}
+
 #ifndef UNIT_TEST
+/* Finish a partially sent frame: brief blocking send (200 ms cap) so the
+ * client never sees half a frame followed by the next one. */
+static int send_rest_blocking(int fd, const uint8_t *p, int rest)
+{
+    int flags = fcntl(fd, F_GETFL, 0);
+    struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };
+
+    fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    while (rest > 0) {
+        int r = send(fd, p, rest, 0);
+        if (r <= 0) break;
+        p += r;
+        rest -= r;
+    }
+    fcntl(fd, F_SETFL, flags);
+    return rest == 0 ? 0 : -1;
+}
+
 int ws_send_text(int fd, const char *text, uint16_t len)
 {
-    uint8_t hdr[4];
-    int hdr_len;
+    /* Called from the WS task only (broadcast, welcome): one static frame. */
+    static uint8_t frame[4 + UART_LINE_SIZE];
+    int total = ws_build_text_frame(frame, (int)sizeof(frame), text, len);
 
-    hdr[0] = 0x81; /* FIN=1, opcode=TEXT */
+    if (total < 0) return -1;
+    int sent = send(fd, frame, total, 0);
 
-    if (len <= 125) {
-        hdr[1] = (uint8_t)len;
-        hdr_len = 2;
-    } else {
-        hdr[1] = 126;
-        hdr[2] = (uint8_t)(len >> 8);
-        hdr[3] = (uint8_t)(len & 0xFF);
-        hdr_len = 4;
-    }
-
-    /* Send header and payload together to avoid fragmentation.
-     * MSG_MORE is not available in all lwIP builds; combine into one call. */
-    if (len <= 125) {
-        /* Small frame: single send with header prepended */
-        uint8_t frame[2 + 125];
-        frame[0] = hdr[0];
-        frame[1] = hdr[1];
-        memcpy(frame + 2, text, len);
-        return send(fd, frame, 2 + len, 0);
-    } else {
-        /* Larger frame: send header then payload */
-        int r = send(fd, hdr, hdr_len, 0);
-        if (r < 0) return -1;
-        return send(fd, text, len, 0);
+    switch (ws_classify_send(sent, errno, total)) {
+    case WS_SEND_OK:
+        return 0;
+    case WS_SEND_SKIPPED:
+        return 1;
+    case WS_SEND_PARTIAL:
+        return send_rest_blocking(fd, frame + sent, total - sent);
+    default:
+        return -1;
     }
 }
 

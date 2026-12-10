@@ -24,6 +24,9 @@ volatile led_state_t g_led_state       = LED_STATE_CONNECTING;
 volatile uint32_t    g_last_uart_rx_ms = 0;
 volatile bool        g_ws_has_client   = false;
 volatile bool        g_wifi_is_sta     = false;
+volatile bool        g_stop_pending    = false;
+volatile uint32_t    g_cmd_drops       = 0;
+volatile uint32_t    g_ws_frame_drops  = 0;
 
 /* ── Entry point ──────────────────────────────────────────────────────────── */
 

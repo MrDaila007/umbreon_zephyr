@@ -3,6 +3,7 @@
 #include "app_config.h"
 #include "wifi_manager.h"
 #include "wifi_cipher.h"
+#include "bridge_cmd.h"
 
 #include "driver/uart.h"
 #include "esp_vfs_dev.h"
@@ -80,10 +81,27 @@ static void handle_line(const char *line, uint16_t len)
 
 /* Drain the command queue and write pending commands to UART.
  * Some commands are intercepted and handled by the bridge itself. */
+static void send_pending_stop(void)
+{
+    bool stop;
+
+    taskENTER_CRITICAL();
+    stop = g_stop_pending;
+    g_stop_pending = false;
+    taskEXIT_CRITICAL();
+    if (stop) {
+        uart_write_bytes(UART_NUM, BRIDGE_STOP_LINE, sizeof(BRIDGE_STOP_LINE) - 1);
+    }
+}
+
 static void drain_cmd_queue(void)
 {
-    cmd_t cmd;
+    static cmd_t cmd;               /* UART task only */
+    static char line[CMD_SIZE + 2]; /* "<cmd>\r\n" */
+
+    send_pending_stop();
     while (xQueueReceive(g_cmd_queue, &cmd, 0) == pdTRUE) {
+        send_pending_stop(); /* a STOP that arrived meanwhile goes first */
         /* Intercept $RSSI — respond with WiFi signal strength */
         if (cmd.len == 5 && memcmp(cmd.data, "$RSSI", 5) == 0) {
             int rssi = wifi_manager_get_rssi();
@@ -92,8 +110,12 @@ static void drain_cmd_queue(void)
             dispatch_line(resp, (uint16_t)rlen);
             continue;
         }
-        uart_write_bytes(UART_NUM, cmd.data, cmd.len);
-        uart_write_bytes(UART_NUM, "\r\n", 2);
+        /* One write per command: nothing can land between the command and
+         * its CRLF. Malformed commands (embedded line breaks) are dropped. */
+        uint16_t n = bridge_cmd_frame(cmd.data, cmd.len, line, sizeof(line));
+        if (n > 0) {
+            uart_write_bytes(UART_NUM, line, n);
+        }
     }
 }
 

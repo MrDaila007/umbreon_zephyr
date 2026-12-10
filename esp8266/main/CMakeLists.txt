@@ -6,6 +6,7 @@ idf_component_register(
         "http_server.c"
         "ws_server.c"
         "ws_handshake.c"
+        "bridge_cmd.c"
         "led_task.c"
         "web_ui.cpp"
     INCLUDE_DIRS

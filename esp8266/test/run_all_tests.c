@@ -43,6 +43,20 @@ extern void test_ws_frame_640_bytes(void);
 extern void test_ws_frame_fin_bit_set(void);
 extern void test_ws_frame_opcode_text(void);
 
+/* ── test_bridge_cmd.c ────────────────────────────────────────────────── */
+extern void test_bridge_stop_exact(void);
+extern void test_bridge_stop_rejects_others(void);
+extern void test_bridge_stop_line_terminates_partial_line(void);
+extern void test_bridge_frame_appends_crlf(void);
+extern void test_bridge_frame_strips_client_line_end(void);
+extern void test_bridge_frame_rejects_embedded_line_break_and_nul(void);
+extern void test_bridge_frame_rejects_empty(void);
+extern void test_bridge_frame_capacity(void);
+extern void test_bridge_cmd_size_matches_car_line_limit(void);
+extern void test_ws_frame_build_small(void);
+extern void test_ws_frame_build_extended(void);
+extern void test_ws_send_classify(void);
+
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -92,6 +106,20 @@ int main(void)
     RUN_TEST(test_ws_frame_640_bytes);
     RUN_TEST(test_ws_frame_fin_bit_set);
     RUN_TEST(test_ws_frame_opcode_text);
+
+    /* Bridge command path: $STOP priority, framing, WS send */
+    RUN_TEST(test_bridge_stop_exact);
+    RUN_TEST(test_bridge_stop_rejects_others);
+    RUN_TEST(test_bridge_stop_line_terminates_partial_line);
+    RUN_TEST(test_bridge_frame_appends_crlf);
+    RUN_TEST(test_bridge_frame_strips_client_line_end);
+    RUN_TEST(test_bridge_frame_rejects_embedded_line_break_and_nul);
+    RUN_TEST(test_bridge_frame_rejects_empty);
+    RUN_TEST(test_bridge_frame_capacity);
+    RUN_TEST(test_bridge_cmd_size_matches_car_line_limit);
+    RUN_TEST(test_ws_frame_build_small);
+    RUN_TEST(test_ws_frame_build_extended);
+    RUN_TEST(test_ws_send_classify);
 
     return UNITY_END();
 }

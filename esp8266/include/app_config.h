@@ -14,7 +14,7 @@
 /* ── Line/frame buffers ────────────────────────────────────────────────────── */
 #define UART_RING_SIZE  1024    /* internal UART driver ring buffer */
 #define UART_LINE_SIZE  512     /* max single UART → network line   */
-#define CMD_SIZE        256     /* max WS → UART command line       */
+#define CMD_SIZE        512     /* max WS → UART command line: 511 chars, same as the car */
 #define WS_FRAME_SIZE   640     /* max WS outbound text frame       */
 #define HTTP_CHUNK_SIZE 1024    /* HTTP response streaming chunk    */
 

@@ -2,6 +2,7 @@
 #include "ws_handshake.h"
 #include "shared_state.h"
 #include "app_config.h"
+#include "bridge_cmd.h"
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -69,7 +70,11 @@ void ws_broadcast(const char *text, uint16_t len)
     for (int i = 0; i < WS_MAX_CLIENTS; i++) {
         if (s_ws_fds[i] == -1) continue;
         int r = ws_send_text(s_ws_fds[i], text, len);
-        if (r < 0) {
+        if (r > 0) {
+            /* Socket buffer full (e.g. $DBG:2, $BBOX): drop this line for
+             * this client only, keep the connection (and its $DRV stream). */
+            g_ws_frame_drops++;
+        } else if (r < 0) {
             /* Client gone — close and clear slot */
             close(s_ws_fds[i]);
             s_ws_fds[i] = -1;
@@ -198,11 +203,17 @@ static void ws_server_task(void *arg)
                         ws_remove_client(fd);
                         close(fd);
                     } else if (frame_len > 0) {
-                        cmd_t cmd;
-                        cmd.len = frame_len;
-                        memcpy(cmd.data, frame_buf, frame_len);
-                        cmd.data[frame_len] = '\0';
-                        xQueueSend(g_cmd_queue, &cmd, 0);
+                        if (bridge_cmd_is_stop(frame_buf, frame_len)) {
+                            g_stop_pending = true; /* bypasses the queue */
+                        } else {
+                            static cmd_t cmd; /* WS task only: keep it off the stack */
+                            cmd.len = frame_len;
+                            memcpy(cmd.data, frame_buf, frame_len);
+                            cmd.data[frame_len] = '\0';
+                            if (xQueueSend(g_cmd_queue, &cmd, 0) != pdTRUE) {
+                                g_cmd_drops++;
+                            }
+                        }
                     }
                 }
             }

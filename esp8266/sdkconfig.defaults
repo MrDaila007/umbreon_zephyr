@@ -11,8 +11,11 @@ CONFIG_LWIP_TCP_KEEPALIVE=y
 CONFIG_MBEDTLS_SHA1_C=y
 
 # ── Log level ────────────────────────────────────────────────────────────────
-# Keep INFO for development; set to WARN for production
-CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+# UART0 is both the console and the link to the car: every log byte lands in
+# the car's command stream and can corrupt a command being sent (e.g. a
+# "WS client added" line in the middle of "$STOP"). Only errors are logged.
+# For bridge debugging without the car attached, switch to INFO locally.
+CONFIG_LOG_DEFAULT_LEVEL_ERROR=y
 
 # ── UART console on UART0 (GPIO1/3) ─────────────────────────────────────────
 CONFIG_CONSOLE_UART_NUM_0=y
