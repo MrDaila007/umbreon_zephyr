@@ -770,11 +770,13 @@ static void dispatch_command(const char *line)
 	} else if (strcmp(line, "$RECOVER") == 0) {
 		request_recovery();
 	} else if (strcmp(line, "$I2C") == 0) {
-		uint8_t mask = sensors_i2c_scan_mask();
-		wifi_cmd_printf("$I2C:VL53=%d,MASK=%02X,ADDRS=30-35,DEF29=%d\n",
+		uint8_t mask;
+		int rc = sensors_i2c_scan(&mask);
+		wifi_cmd_printf("$I2C:VL53=%d,MASK=%02X,ADDRS=30-35,DEF29=%d,STUCK=%d\n",
 			POPCOUNT(mask & 0x3f),
 			mask,
-			(mask & BIT(6)) ? 1 : 0);
+			(mask & BIT(6)) ? 1 : 0,
+			rc != 0 ? 1 : 0);
 	} else if (strcmp(line, "$STATUS") == 0) {
 		wifi_cmd_printf("$STS:%s\n",
 			control_is_running() ? "RUN" :

@@ -40,3 +40,4 @@ tests/test_wifi_cmd_off
 tests/test_settings_table
 tests/test_car_pid
 tests/test_car_pid_off
+tests/test_vl53_driver

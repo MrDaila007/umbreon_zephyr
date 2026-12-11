@@ -77,6 +77,16 @@ static K_SEM_DEFINE(timeout_wake, 0, 1);
 static K_THREAD_STACK_DEFINE(timeout_stack, 2048);
 static struct k_thread timeout_thread_data;
 
+/* True while ToF recovery is needed or backing off: no motion command may be
+ * accepted, so nothing drives even for one tick. Sampled by the command
+ * handlers BEFORE start_state_mutex (it takes the sensors' snapshot_mutex;
+ * recover_sensors_while_stopped() nests them the other way round). The
+ * per-tick neutralization stays as the backstop for a command that races it. */
+static bool sensors_block_motion(void)
+{
+	return sensors_recovery_needed() || sensors_recovery_backoff();
+}
+
 /* Caller holds start_state_mutex. This also invalidates pending work and
  * cancels a running $TEST before the neutral writes (UMB-1). */
 static void neutralize_locked(void)
@@ -659,12 +669,42 @@ static void send_idle_telemetry(void)
 	send_telemetry(s, 0, 0.0f);
 }
 
+/* Control thread only. True once stop_locked() ran for the current back-off
+ * (reset when a recovery attempt starts or the array is healthy again). */
+static bool backoff_stopped;
+
+/* Caller holds start_state_mutex: anything that would drive or arm outputs. */
+static bool motion_requested_locked(void)
+{
+	return start_state != CTRL_START_IDLE || monitor_mode || drv_enabled ||
+	       manual_mode || raw_hold || test_guard_running();
+}
+
 /* Only control_thread executes recovery. Requests neutralize immediately,
  * reject duplicates and inhibit all motion starts until completion. */
 static bool recover_sensors_while_stopped(void)
 {
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
 	bool manual = recovery_pending;
+	if (!manual && sensors_recovery_backoff()) {
+		/* Last recovery failed or aborted (dead bus): retry later, silently.
+		 * The full stop (cancel $TEST, purge queued async work, drop modes)
+		 * runs once on entry and again only when something asked for motion
+		 * since: stopping every 40 ms tick would purge/cancel needlessly.
+		 * Either way actuators are driven neutral on every tick, so a
+		 * $START/$MON/$DRV/$ESC accepted meanwhile is dropped within a tick
+		 * and the car never moves blind. */
+		if (!backoff_stopped || motion_requested_locked()) {
+			stop_locked("recovery");
+			backoff_stopped = true;
+		} else {
+			car_write_speed(0);
+			car_write_steer(0);
+		}
+		k_mutex_unlock(&start_state_mutex);
+		return false;
+	}
+	backoff_stopped = false;
 	recovery_pending = false;
 	recovery_active = true;
 	stop_locked("recovery");
@@ -999,6 +1039,9 @@ static void control_step(const struct car_settings *c, int64_t now)
 	bool recover = recovering || sensors_recovery_needed();
 	enum dbg_mode mode = dbg_mode_classify(recover, monitor, running, drv_active, countdown);
 	dbg_mode(mode);
+	if (!recover) {
+		backoff_stopped = false;
+	}
 	if (recover) {
 		(void)recover_sensors_while_stopped();
 	} else if (monitor) {
@@ -1104,8 +1147,9 @@ bool control_is_countdown(void)
 bool control_request_start(void)
 {
 	bool accepted = false;
+	bool blind = sensors_block_motion();
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	if (control_ready && start_state == CTRL_START_IDLE && !recovery_pending &&
+	if (!blind && control_ready && start_state == CTRL_START_IDLE && !recovery_pending &&
 	    !recovery_active && !cutoff_active && !test_guard_running()) {
 		neutralize_locked();
 		start_state = CTRL_START_COUNTDOWN;
@@ -1165,8 +1209,9 @@ void control_cmd_start(void)
 
 void control_cmd_monitor(void)
 {
+	bool blind = sensors_block_motion();
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = control_ready && !recovery_pending && !recovery_active && !cutoff_active &&
+	bool ok = !blind && control_ready && !recovery_pending && !recovery_active && !cutoff_active &&
 		  !test_guard_running();
 	if (ok) {
 		neutralize_locked();
@@ -1236,8 +1281,9 @@ bool control_set_manual(int steer, float speed)
 {
 	if (steer < -1000 || steer > 1000 || !isfinite(speed) || speed < 0 || speed > 5)
 		return false;
+	bool blind = sensors_block_motion();
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = control_ready && drv_enabled && !recovery_pending && !recovery_active &&
+	bool ok = !blind && control_ready && drv_enabled && !recovery_pending && !recovery_active &&
 		  !cutoff_active;
 	if (ok) {
 		/* Only entering manual invalidates pending work. A refresh while
@@ -1257,9 +1303,10 @@ bool control_set_manual(int steer, float speed)
 
 bool control_set_drv_enabled(bool enabled)
 {
+	bool blind = enabled && sensors_block_motion();
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = !enabled || (control_ready && !recovery_pending && !recovery_active &&
-			       !cutoff_active && !test_guard_running());
+	bool ok = !blind && (!enabled || (control_ready && !recovery_pending && !recovery_active &&
+			       !cutoff_active && !test_guard_running()));
 	if (ok) {
 		neutralize_locked();
 		drv_enabled = enabled;
@@ -1287,8 +1334,9 @@ bool control_request_recovery(void)
  * command by the manual timeout thread (UMB-10). */
 static bool bench_write(bool esc, int value)
 {
+	bool blind = sensors_block_motion(); /* $ESC and $SRV/$SRVCAL alike */
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
-	bool ok = control_ready && !recovery_pending && !recovery_active && !cutoff_active &&
+	bool ok = !blind && control_ready && !recovery_pending && !recovery_active && !cutoff_active &&
 		  start_state == CTRL_START_IDLE && !drv_enabled && !manual_mode &&
 		  !monitor_mode && !test_guard_running();
 	if (ok) {

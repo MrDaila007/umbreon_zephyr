@@ -51,6 +51,12 @@ int sensors_online_count(void);
  * and full ToF array recovery from the control thread. */
 bool sensors_recovery_needed(void);
 
+/* True while a retry of the array recovery is deferred after a failed or
+ * aborted one (500 ms, 1 s, then 2 s apart; success resets). Control stays
+ * stopped meanwhile (the array is not-valid, so sensors_recovery_needed()
+ * stays true) but must not restart or report recovery events. */
+bool sensors_recovery_backoff(void);
+
 /* Restart and verify the full ToF array. Intended to be called while stopped. */
 bool sensors_recover_all(void);
 
@@ -60,6 +66,9 @@ uint32_t sensors_restart_count(void);
 /* Probe expected VL53L0X I2C addresses.
  * Bit0..5 map to 0x30..0x35; bit6 maps to default 0x29. */
 uint8_t sensors_i2c_scan_mask(void);
+/* Same probe; returns -EBUSY when the bus is stuck (slow failed transfer).
+ * *mask is then partial: bits not probed read 0 but are not "absent". */
+int sensors_i2c_scan(uint8_t *mask);
 int sensors_i2c_scan_count(void);
 
 /* Snapshot readers never wait for driver operations/recovery. */

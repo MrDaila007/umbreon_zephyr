@@ -6,3 +6,4 @@
 
 #define SENSOR_ATTR_VL53L0X_TIMING_BUDGET 4
 #define SENSOR_CHAN_VL53L0X_RANGE_STATUS 10
+void vl53l0x_enh_set_progress_cb(void (*cb)(void));

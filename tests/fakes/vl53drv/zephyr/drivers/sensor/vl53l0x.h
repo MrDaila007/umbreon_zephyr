@@ -1,0 +1,11 @@
+#pragma once
+/* Host fake of the stock VL53L0X channel ids, for compiling the enhanced
+ * driver under tests/test_vl53_driver.c. */
+#define SENSOR_ATTR_PRIV_START 100
+enum {
+	SENSOR_CHAN_VL53L0X_RANGE_STATUS = 100,
+	SENSOR_CHAN_VL53L0X_RANGE_DMAX,
+	SENSOR_CHAN_VL53L0X_SIGNAL_RATE_RTN_CPS,
+	SENSOR_CHAN_VL53L0X_AMBIENT_RATE_RTN_CPS,
+	SENSOR_CHAN_VL53L0X_EFFECTIVE_SPAD_RTN_COUNT,
+};

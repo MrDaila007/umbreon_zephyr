@@ -79,6 +79,7 @@ target_sources(app PRIVATE
     src/car.c
     src/tachometer.c
     src/sensors.c
+    src/i2c_bus_recover.c
     src/imu.c
     src/wifi_cmd.c
     src/line_rx.c

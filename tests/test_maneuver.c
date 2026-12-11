@@ -70,6 +70,11 @@ bool sensors_recovery_needed(void)
 {
 	return needs_recovery;
 }
+static bool recovery_backoff;
+bool sensors_recovery_backoff(void)
+{
+	return recovery_backoff;
+}
 bool sensors_recover_all(void)
 {
 	recoveries++;
@@ -208,6 +213,8 @@ static void reset(void)
 	pulses = 0;
 	poll_hook = NULL;
 	needs_recovery = false;
+	recovery_backoff = false;
+	backoff_stopped = false;
 	mnv = MNV_NONE;
 	work_generation = mode_generation;
 	for (int i = 0; i < 6; i++)
@@ -324,6 +331,103 @@ static void safety_modes(void)
 	needs_recovery = true;
 	control_step(&config, 100);
 	assert(esc == 0 && !drv_enabled);
+	/* UMB-44: dead bus, last recovery failed. While it is backed off control
+	 * neither retries nor starts motion, tick after tick. */
+	reset();
+	arm();
+	needs_recovery = true;
+	recovery_backoff = true;
+	int tries = recoveries;
+	for (int i = 0; i < 3; i++) {
+		(void)control_request_start();
+		control_step(&config, 100 + i);
+		assert(recoveries == tries && esc == 0 && steer_out == 0);
+		assert(!drv_enabled && !control_is_running() && !control_is_countdown());
+	}
+	/* $RECOVER is manual and runs despite the back-off. */
+	assert(control_request_recovery());
+	control_step(&config, 200);
+	assert(recoveries == tries + 1);
+	recovery_backoff = false;
+}
+/* UMB-44: during the recovery back-off the stop side effects (queued async
+ * work purged, $TEST cancelled, mode generation bumped) run once on entry, not
+ * on all ~25 ticks per second; outputs are still driven neutral every tick and
+ * any motion request accepted meanwhile is dropped within one tick. */
+static void backoff_stop_once(void)
+{
+	reset();
+	arm();
+	needs_recovery = true;
+	recovery_backoff = true;
+	int tries = recoveries;
+	int purged = purges;
+	uint32_t epoch0 = test_guard_epoch(), epoch1 = 0;
+	for (int i = 0; i < 20; i++) {
+		esc = 1700; /* anything that might have been written non-neutral */
+		steer_out = 400;
+		control_step(&config, 100 + i * 40);
+		assert(esc == 0 && steer_out == 0 && !drv_enabled && !manual_mode);
+		if (i == 0) {
+			epoch1 = test_guard_epoch();
+			assert(purges == purged + 1 && epoch1 != epoch0);
+		}
+	}
+	uint64_t generation = mode_generation;
+	assert(purges == purged + 1 && test_guard_epoch() == epoch1 && recoveries == tries);
+	control_step(&config, 1000);
+	assert(mode_generation == generation);
+	/* Motion commands are refused at accept time (back-off, and plain "recovery
+	 * needed"), so nothing drives for even one tick; $STOP/$RECOVER still work. */
+	for (int pass = 0; pass < 2; pass++) {
+		recovery_backoff = pass == 0;
+		needs_recovery = pass == 1;
+		esc = steer_out = 0;
+		assert(!control_request_start());
+		control_cmd_monitor();
+		assert(!control_is_monitor());
+		assert(!control_set_drv_enabled(true) && !drv_enabled);
+		assert(!control_set_manual(300, 1));
+		assert(!control_bench_esc(1600) && esc == 0);
+		assert(!control_bench_servo(500) && steer_out == 0 && !raw_hold); /* $SRVCAL shares bench_write */
+		assert(!control_is_countdown() && !control_is_running() && !manual_mode);
+		assert(control_set_drv_enabled(false)); /* disabling is always allowed */
+	}
+	recovery_backoff = true;
+	needs_recovery = true;
+	/* Backstop: a command that raced the check is dropped by the next tick. */
+	start_state = CTRL_START_COUNTDOWN;
+	esc = 1700;
+	control_step(&config, 1040);
+	assert(!control_is_countdown() && esc == 0 && purges == purged + 2);
+	drv_enabled = manual_mode = true;
+	control_step(&config, 1080);
+	assert(!drv_enabled && !manual_mode && esc == 0 && steer_out == 0);
+	assert(purges == purged + 3);
+	monitor_mode = true;
+	control_step(&config, 1120);
+	assert(!control_is_monitor() && purges == purged + 4);
+	/* A $TEST begun meanwhile is cancelled by the next tick. */
+	assert(control_try_begin_test(test_guard_epoch()) && test_guard_running());
+	control_step(&config, 1160);
+	assert(!test_guard_running() && purges == purged + 5);
+	for (int i = 0; i < 10; i++) {
+		esc = 1650;
+		control_step(&config, 1200 + i * 40);
+		assert(esc == 0 && steer_out == 0);
+	}
+	assert(purges == purged + 5 && recoveries == tries);
+	/* Back-off over: the retry runs; a new back-off stops once more. */
+	recovery_backoff = false;
+	control_step(&config, 2000);
+	assert(recoveries == tries + 1);
+	needs_recovery = true;
+	recovery_backoff = true;
+	control_step(&config, 2040);
+	control_step(&config, 2080);
+	assert(purges == purged + 5 + 1 /* recovery start */ + 1 /* new back-off */);
+	recovery_backoff = false;
+	needs_recovery = false;
 }
 static void maneuver_cases(void)
 {
@@ -701,6 +805,7 @@ int main(void)
 	drive_and_timeout();
 	stale_work_cases();
 	safety_modes();
+	backoff_stop_once();
 	maneuver_cases();
 	maneuver_exit_cases();
 	countdown_cases();

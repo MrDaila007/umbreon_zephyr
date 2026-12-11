@@ -90,3 +90,13 @@ enum vl53l0x_profile {
 	 *  Best accuracy, very slow updates. */
 	VL53L0X_PROFILE_HIGH_ACCURACY = 3,
 };
+
+/* ─── Restart progress callback ──────────────────────────────────────────── */
+
+/** Register a callback the driver calls between the major steps of a
+ *  SENSOR_ATTR_VL53L0X_RESTART (DataInit, StaticInit, reference calibration,
+ *  SPAD management, limit/timing/VCSEL setup), in the caller's thread. A
+ *  restart takes hundreds of ms; the app uses this to keep a watchdog fed.
+ *  Not called for the lazy start from sample_fetch() or at boot.
+ *  NULL (the default) disables it: the module works without the app. */
+void vl53l0x_enh_set_progress_cb(void (*cb)(void));

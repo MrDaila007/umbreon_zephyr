@@ -147,6 +147,10 @@ bool sensors_recovery_needed(void)
 {
 	return needs_recovery;
 }
+bool sensors_recovery_backoff(void)
+{
+	return false;
+}
 bool sensors_recover_all(void)
 {
 	needs_recovery = false;

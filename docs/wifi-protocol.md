@@ -132,6 +132,7 @@ configured low-voltage condition clears.
 | `$SNS` | `$SNS:d0,d1,d2,d3,d4,d5,online=<n>,restarts=<n>` | Raw sensor distances (mm), sensors online, total sensor restarts |
 | `$IMU` | `$IMU:ok=<0\|1>,yaw=...,hdg=...` | Yaw rate (°/s) and heading (°). `ok` = MPU-6050 initialized at boot, not the health of the last sample: a failing read (`$EV:..,IMU,state=fail`) keeps `ok=1` and freezes `yaw`/`hdg` |
 | `$PID` | `$PID:KP=...,KI=...,KD=...,SPD=...,TAHO=<pulses>,TSPD=...,ESC=<us>` | PID gains; `SPD` = speed the PID sees (m/s, same estimate as `$D1` `spd_ctrl`), `TSPD` = count/EMA estimate (see `$D1` `spd_count`), `ESC` = current pulse |
+| `$I2C` | `$I2C:VL53=<n>,MASK=<hex>,ADDRS=30-35,DEF29=<0\|1>,STUCK=<0\|1>` | Probe the six VL53L0X addresses. `STUCK=1`: a slow failed transfer showed a stuck i2c1; the probe stopped early and `MASK`/`VL53` are partial (unprobed sensors read 0, they are not known to be absent) |
 | `$BAT` | `$BAT:voltage` | Battery voltage (V) |
 | `$BEEP` | `$ACK` | Play default buzzer chime |
 | `$BEEP:freq,ms` | `$ACK` or `$NAK:bad_beep` | Play buzzer tone, 100-5000 Hz, 10-2000 ms. Plain unsigned decimals; malformed or out-of-range values are refused, not clamped |
@@ -291,8 +292,9 @@ $EV:<uptime_ms>,<CODE>[,k=v,...]
 | `STALL` | `spd=<m/s>,tgt=<m/s>` | Motor-stall trigger (measured vs commanded speed) |
 | `WRONGDIR` | `mode=imu\|sensor,turns=<v>` | Wrong-direction trigger with the accumulator that fired |
 | `STOP` | `src=wifi\|menu\|encoder\|drv_timeout\|cutoff\|recovery` | Motion neutralized; `wifi` = `$STOP`, `menu` = OLED STOP, `encoder` = long hold while running, `drv_timeout` = no `$DRV` for 500 ms |
-| `SNS_REC` | `state=start,manual=0\|1` / `state=end,ok=0\|1,online=<n>` | ToF array recovery start/end |
+| `SNS_REC` | `state=start,manual=0\|1` / `state=end,ok=0\|1,online=<n>` | ToF array recovery start/end. After a failed or aborted recovery (dead i2c1) the next attempt waits 500 ms, 1 s, then 2 s (success resets); no events meanwhile and the car stays stopped (`$RECOVER` is not delayed) |
 | `SNS_OFF` / `SNS_ON` | `idx=<0-5>` | One sensor goes offline/online (restart result) |
+| `I2C_REC` | `rc=<errno>` | The acquisition worker hit a stuck i2c1 (slow failed transfer), aborted its scan, marked all six sensors not valid (`SNS_OFF` x6, `online=0`) and ran the app's i2c1 bus recovery (GP2/GP3 clocked as GPIO, STOP, pinmux restored, controller reset). `rc=0` SDA is free again, `rc=-16` (`-EBUSY`) a slave still holds SDA; at most once per second |
 | `IMU` | `state=fail,rc=<errno>` / `state=ok` | IMU sample reads start failing / recover |
 | `BAT_CUTOFF` | `state=on\|off,v=<volts>` | Low-voltage cutoff latched / cleared |
 | `FI` | `tof<n>=off\|on`, `imu=fail\|ok`, `tach=freeze\|ok`, `hang=control`, `fault=now`, `all=clear` | `$FI` injection accepted (bench only) |

@@ -23,7 +23,7 @@ test: test-host test-ztest
 test_unit: test_unit.c zephyr_stubs.h test_runner.h
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
 
-PRODUCTION_TESTS := test_maneuver test_settings test_settings_table test_sensors test_sensing test_wifi_status test_debug_trace test_blackbox test_failsafe test_tests_guard test_fault_inject test_fault_inject_off test_line_rx test_wifi_cmd test_wifi_cmd_off test_car_pid test_car_pid_off
+PRODUCTION_TESTS := test_maneuver test_settings test_settings_table test_sensors test_sensing test_wifi_status test_debug_trace test_blackbox test_failsafe test_tests_guard test_fault_inject test_fault_inject_off test_line_rx test_wifi_cmd test_wifi_cmd_off test_car_pid test_car_pid_off test_vl53_driver
 HOST_FAKE_FLAGS := -D_GNU_SOURCE -Ifakes -I../src -pthread -ffunction-sections -fdata-sections
 HOST_FAKE_LDFLAGS := -pthread -Wl,--gc-sections
 PRODUCTION_DEPS := $(wildcard ../src/*.c ../src/*.h fakes/*.h fakes/zephyr/*.h fakes/zephyr/*/*.h)
@@ -32,6 +32,10 @@ $(PRODUCTION_TESTS): %: %.c $(PRODUCTION_DEPS) settings_cases.h settings_golden.
 	$(CC) $(CFLAGS) $(HOST_FAKE_FLAGS) -o $@ $< fakes/fake_zephyr.c $(if $(filter-out test_settings test_settings_table,$@),../src/settings_validation.c,) $(LDFLAGS) $(HOST_FAKE_LDFLAGS)
 
 test_car_pid_off: test_car_pid.c
+
+# Compiles the real vl53l0x_enhanced driver against a fake ST API.
+test_vl53_driver: HOST_FAKE_FLAGS := -Ifakes/vl53drv $(HOST_FAKE_FLAGS)
+test_vl53_driver: ../modules/vl53l0x_enhanced/drivers/sensor/vl53l0x/vl53l0x_enhanced.c ../modules/vl53l0x_enhanced/include/vl53l0x_enhanced.h $(wildcard fakes/vl53drv/*.h fakes/vl53drv/zephyr/drivers/sensor/*.h)
 
 test-host: test_unit $(PRODUCTION_TESTS)
 	@python3 ../tools/test_gen_settings.py

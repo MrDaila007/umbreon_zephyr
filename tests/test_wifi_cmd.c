@@ -196,6 +196,13 @@ void sensors_get_distances(int out[6]) { memset(out, 0, 6 * sizeof(int)); }
 void sensors_get_snapshot(struct sensors_snapshot *o) { memset(o, 0, sizeof(*o)); }
 int sensors_i2c_scan_count(void) { return 0; }
 uint8_t sensors_i2c_scan_mask(void) { return 0; }
+static uint8_t i2c_scan_mask_result;
+static int i2c_scan_rc;
+int sensors_i2c_scan(uint8_t *m)
+{
+	*m = i2c_scan_mask_result;
+	return i2c_scan_rc;
+}
 int sensors_online_count(void) { return 0; }
 uint32_t sensors_restart_count(void) { return 0; }
 bool settings_load(void) { return false; }
@@ -574,9 +581,28 @@ static void not_ready_cases(void)
 	ready = true;
 }
 
+/* UMB-44: a stuck bus must not look like absent sensors. */
+static void i2c_scan_cases(void)
+{
+	reset_io();
+	i2c_scan_mask_result = 0x3f;
+	i2c_scan_rc = 0;
+	feeds("$I2C\n");
+	CHECK("$I2C ok", count("$I2C:VL53=6,MASK=3F,ADDRS=30-35,DEF29=0,STUCK=0\n") == 1,
+	      "tx='%s'", fake_uart.tx);
+	reset_io();
+	i2c_scan_mask_result = 0x01;
+	i2c_scan_rc = -EBUSY;
+	feeds("$I2C\n");
+	CHECK("$I2C stuck bus reported", count(",STUCK=1\n") == 1, "tx='%s'", fake_uart.tx);
+	i2c_scan_mask_result = 0;
+	i2c_scan_rc = 0;
+}
+
 int main(void)
 {
 	uart_dev = &fake_devices[1];
+	i2c_scan_cases();
 	not_ready_cases();
 	framing_cases();
 	raw_cmd_cases();

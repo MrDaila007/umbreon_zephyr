@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
 #include <sys/types.h>
 #include <time.h>
@@ -52,10 +53,21 @@ struct k_mutex {
 	pthread_mutex_t native;
 };
 #define K_MUTEX_DEFINE(n) struct k_mutex n = {PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP}
+extern _Atomic int64_t fake_now_ms;
+/* K_FOREVER blocks. A finite timeout polls for a bounded real time (so a
+ * briefly contended lock is still won), then reports -EAGAIN like Zephyr and
+ * advances fake time by the full timeout the real kernel would have spent. */
 static inline int k_mutex_lock(struct k_mutex *m, int64_t t)
 {
-	ARG_UNUSED(t);
-	return pthread_mutex_lock(&m->native);
+	if (t < 0)
+		return pthread_mutex_lock(&m->native);
+	for (int i = 0; i < 2000; i++) {
+		if (pthread_mutex_trylock(&m->native) == 0)
+			return 0;
+		sched_yield();
+	}
+	atomic_fetch_add(&fake_now_ms, t);
+	return -EAGAIN;
 }
 static inline int k_mutex_unlock(struct k_mutex *m)
 {
@@ -74,7 +86,6 @@ static inline void k_sem_reset(struct k_sem *s)
 {
 	atomic_store(&s->count, 0);
 }
-extern _Atomic int64_t fake_now_ms;
 extern _Atomic uint32_t fake_cycles;
 extern void (*fake_sleep_hook)(int64_t);
 extern void (*fake_wait_hook)(int64_t);
@@ -232,6 +243,9 @@ static inline void fake_log(const char *s, ...)
 #define printk(...) ((void)0)
 struct device {
 	int id;
+	const char *name; /* driver-under-test fixtures only */
+	const void *config;
+	void *data;
 };
 extern struct device fake_devices[8];
 #define DT_NODELABEL(n) FAKE_NODE_##n
@@ -247,6 +261,7 @@ extern struct device fake_devices[8];
 #define FAKE_NODE_mpu6050 6
 #define FAKE_NODE_i2c1 7
 #define FAKE_NODE_wdt0 7
+#define FAKE_NODE_gpio0 7
 #define DEVICE_DT_GET(n) (&fake_devices[n])
 #define DEVICE_DT_GET_OR_NULL(n) DEVICE_DT_GET(n)
 static inline bool device_is_ready(const struct device *d)
@@ -265,6 +280,27 @@ struct gpio_callback {
 		&fake_devices[0], 13                                                               \
 	}
 #define GPIO_OUTPUT_INACTIVE 0
+#define GPIO_OUTPUT_HIGH 0x1
+#define GPIO_OPEN_DRAIN 0x2
+#define GPIO_PULL_UP 0x4
+typedef unsigned gpio_pin_t;
+typedef unsigned gpio_flags_t;
+/* Port-level GPIO, pinctrl and reset: weak no-op defaults in fake_zephyr.c;
+ * test_sensors.c overrides them to model a stuck i2c1 bus. */
+int gpio_pin_configure(const struct device *, gpio_pin_t, gpio_flags_t);
+int gpio_pin_set_raw(const struct device *, gpio_pin_t, int);
+int gpio_pin_get_raw(const struct device *, gpio_pin_t);
+struct pinctrl_dev_config;
+#define PINCTRL_DT_DEFINE(n) struct fake_pinctrl_unused
+#define PINCTRL_DT_DEV_CONFIG_GET(n) ((const struct pinctrl_dev_config *)0)
+#define PINCTRL_STATE_DEFAULT 0
+int pinctrl_apply_state(const struct pinctrl_dev_config *, uint8_t);
+struct reset_dt_spec {
+	const struct device *dev;
+	uint32_t id;
+};
+#define RESET_DT_SPEC_GET(n) {&fake_devices[n], 0}
+int reset_line_toggle_dt(const struct reset_dt_spec *);
 #define GPIO_INPUT 0
 #define GPIO_INT_EDGE_TO_ACTIVE 0
 static inline bool gpio_is_ready_dt(const struct gpio_dt_spec *s)
@@ -321,14 +357,8 @@ static inline float sensor_value_to_float(const struct sensor_value *v)
 #define I2C_SPEED_FAST 2
 #define I2C_SPEED_FAST_PLUS 3
 #define I2C_SPEED_SET(s) (s)
-int i2c_recover_bus(const struct device *);
 int i2c_write_read(const struct device *, uint16_t, const void *, size_t, void *, size_t);
-static inline int i2c_configure(const struct device *d, int s)
-{
-	ARG_UNUSED(d);
-	ARG_UNUSED(s);
-	return 0;
-}
+int i2c_configure(const struct device *, uint32_t);
 typedef _Atomic int32_t atomic_t;
 typedef int32_t atomic_val_t;
 #define ATOMIC_INIT(v) (v)
