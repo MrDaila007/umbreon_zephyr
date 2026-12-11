@@ -214,7 +214,10 @@ config APP_CONTROL_INSTANT_TACHOMETER
 	  without a pulse launch kick/floor treat the wheel as at rest;
 	  stuck/stall checks keep 500 ms). Disable to use the per-tick pulse
 	  count/EMA speed in the PID (0 on pulse-less ticks, zeroed after
-	  500 ms) and the filtered speed in control decisions.
+	  500 ms) and the filtered speed in control decisions. With the
+	  option on, a positive PID integral wound up while waiting for the
+	  first pulse of a launch from rest is capped to a 10 us term at the
+	  first plausible pulse (reduces the launch overshoot).
 
 config APP_RUN_PROFILING
 	bool "Emit RUN loop timing profiler telemetry"

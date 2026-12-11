@@ -350,6 +350,198 @@ static void count_ema_case(void)
 }
 #endif
 
+/* UMB-42/UMB-40: pulse-interval PID with a ~1.1 s wait for the first pulse. */
+static void launch_setup(float target, int64_t first_pulse_ms)
+{
+	setup(target);
+	pulse_next_us = now_us + first_pulse_ms * 1000LL;
+}
+
+#if CONFIG_APP_CONTROL_INSTANT_TACHOMETER
+/* I contribution in ESC us. */
+static float i_us(void)
+{
+	return config.pid_ki * pid_integral;
+}
+
+/* Wind the integral up on a launch from rest: n pulse-less ticks. */
+static void wind_up(int n)
+{
+	for (int i = 0; i < n; i++)
+		advance_tick(0.0f);
+}
+
+/* UMB-40: the windup spent on static friction is capped at the first pulse,
+ * but the ESC must stay above the breakaway floor (ff + cap). */
+static void launch_windup_case(void)
+{
+	launch_setup(0.3f, 1100);
+	wind_up(14);
+	assert(launch_pending);
+	float wound_us = i_us();
+	int esc_before = last_esc_us;
+	printf("windup: i=%.1f esc=%d\n", wound_us, esc_before);
+	assert(wound_us > LAUNCH_I_CAP_US + 5.0f);
+	advance_tick(0.3f); /* first pulse arrives in this tick */
+	struct car_pid_debug d;
+	car_pid_get_debug(&d);
+	printf("first pulse: i=%.2f p=%.2f esc=%d\n", d.i, d.p, last_esc_us);
+	assert(!launch_pending);
+	assert(d.i > 0.0f);
+	assert(d.i <= LAUNCH_I_CAP_US + config.pid_ki * 0.3f * 0.08f);
+	assert(d.i >= LAUNCH_I_CAP_US - 0.01f);
+	assert(last_esc_us >= config.min_speed + (int)LAUNCH_I_CAP_US - 2);
+	assert(last_esc_us < esc_before); /* windup is trimmed, not removed */
+}
+
+/* UMB-40: the cap only trims positive windup; a negative I is untouched. */
+static void launch_negative_integral_case(void)
+{
+	launch_setup(0.3f, 500); /* first pulse lands in the 7th tick */
+	pid_integral = -20.0f;
+	for (int i = 0; i < 6; i++)
+		advance_tick(0.0f);
+	assert(launch_pending);
+	assert(pid_integral < -15.0f);
+	float before = pid_integral;
+	advance_tick(0.3f);
+	assert(!launch_pending); /* the clamp ran and the launch is over */
+	float expect = before + (pid_ref_applied - pid_filtered) * 0.08f;
+	printf("negative I: before=%.3f after=%.3f expect=%.3f\n", before, pid_integral, expect);
+	assert(fabsf(pid_integral - expect) < 1e-3f);
+}
+
+/* UMB-40: no cap when ki <= 0 (nothing to convert the cap with). */
+static void launch_zero_ki_case(void)
+{
+	launch_setup(0.3f, 1100);
+	config.pid_ki = 0.0f;
+	wind_up(14);
+	float before = pid_integral;
+	assert(before > 0.2f);
+	advance_tick(0.3f);
+	assert(!launch_pending);
+	float expect = before + (pid_ref_applied - pid_filtered) * 0.08f;
+	assert(fabsf(pid_integral - expect) < 1e-3f);
+}
+
+/* Slow cruise at 0.15 m/s (628 ms between pulses): after the initial
+ * launch the cap never re-arms, so I is never reset at the pulses. */
+static void launch_slow_cruise_case(void)
+{
+	setup(0.15f);
+	config.spd_slew = 0.0f;
+	bool launched = false;
+	float prev = pid_integral;
+	for (int i = 0; i < 63; i++) { /* 5 s */
+		advance_tick(0.15f);
+		if (launched) {
+			assert(!launch_pending);
+			assert(pid_integral > prev - 0.05f); /* no cap jump at a pulse */
+		} else if (!launch_pending) {
+			launched = true;
+		}
+		prev = pid_integral;
+	}
+	printf("slow cruise: launched=%d i=%.3f\n", launched, pid_integral);
+	assert(launched);
+	assert(pid_integral != 0.0f);
+}
+
+/* 0.5 m/s with a 0.6 s dropout: the reading stays above 0.10, no arming. */
+static void launch_dropout_case(void)
+{
+	setup(0.5f);
+	config.spd_slew = 0.0f;
+	for (int i = 0; i < SPIN_UP_TICKS; i++)
+		advance_tick(0.5f);
+	assert(!launch_pending);
+	for (int i = 0; i < 8; i++) { /* 640 ms without pulses */
+		advance_tick(0.0f);
+		assert(!launch_pending);
+		assert(pid_filtered > 0.10f);
+	}
+	pulse_next_us = now_us + 40000;
+	float before = pid_integral;
+	for (int i = 0; i < 6; i++) {
+		advance_tick(0.5f);
+		assert(!launch_pending);
+	}
+	printf("dropout: i before=%.3f after=%.3f\n", before, pid_integral);
+	assert(pid_integral > before - 1.0f); /* only normal integration */
+}
+
+/* A real stall at 0.3 m/s with the target kept: arms once the reading is
+ * below 0.10, and the first pulse after caps the windup. */
+static void launch_restall_case(void)
+{
+	setup(0.3f);
+	config.spd_slew = 0.0f;
+	for (int i = 0; i < SPIN_UP_TICKS; i++)
+		advance_tick(0.3f);
+	assert(!launch_pending);
+	bool armed = false;
+	for (int i = 0; i < 19; i++) { /* ~1.5 s stopped */
+		advance_tick(0.0f);
+		if (launch_pending && !armed) {
+			armed = true;
+			printf("restall: armed at tick %d filtered=%.3f\n", i + 1, pid_filtered);
+			assert(pid_filtered < 0.10f);
+		}
+	}
+	assert(armed);
+	float wound_us = i_us();
+	pulse_next_us = now_us + 20000;
+	advance_tick(0.3f);
+	printf("restall: i %.2f -> %.2f us\n", wound_us, i_us());
+	assert(wound_us > LAUNCH_I_CAP_US + 1.0f);
+	assert(!launch_pending);
+	assert(i_us() <= LAUNCH_I_CAP_US + 0.01f && i_us() > 0.0f);
+}
+
+/* An EMI double pulse as the first pulses is not a launch: still armed and
+ * uncapped until a plausible pulse arrives. */
+static void launch_emi_case(void)
+{
+	launch_setup(0.3f, 5000);
+	wind_up(14);
+	assert(launch_pending);
+	float wound_us = i_us();
+	assert(wound_us > LAUNCH_I_CAP_US + 5.0f);
+	set_time_us(now_us + 20000);
+	tach_isr(NULL, NULL, 0);
+	set_time_us(now_us + 2000);
+	tach_isr(NULL, NULL, 0); /* 2 ms apart -> implausible */
+	set_time_us(now_us + 8000);
+	car_pid_control();
+	printf("emi: i %.2f -> %.2f pending=%d impl=%u\n", wound_us, i_us(), launch_pending,
+	       (unsigned)pid_implausible_ticks);
+	assert(launch_pending);
+	assert(i_us() > wound_us); /* nothing capped */
+	pulse_next_us = now_us + 100000;
+	advance_tick(0.3f);
+	advance_tick(0.3f);
+	assert(!launch_pending);
+	assert(i_us() <= LAUNCH_I_CAP_US + config.pid_ki * 0.3f * 0.08f);
+}
+#else
+/* Kconfig off: HEAD behaviour. The integral is recomputed independently
+ * (sum of error*dt, clamped) and must match through the first pulse. */
+static void launch_windup_off_case(void)
+{
+	launch_setup(0.3f, 1100);
+	float expect = pid_integral;
+	for (int i = 0; i < 15; i++) {
+		advance_tick(i < 14 ? 0.0f : 0.3f);
+		expect = CLAMP(expect + (pid_ref_applied - pid_filtered) * 0.08f, -50.0f, 50.0f);
+		assert(!launch_pending);
+		assert(fabsf(pid_integral - expect) < 1e-3f);
+	}
+	printf("off: i=%.3f expect=%.3f\n", pid_integral, expect);
+	assert(pid_integral != 0.0f);
+}
+#endif
+
 int main(void)
 {
 	steady_cases();
@@ -362,9 +554,17 @@ int main(void)
 	chatter_case();
 	stall_after_spike_case();
 	relaunch_at_rest_case();
+	launch_windup_case();
+	launch_negative_integral_case();
+	launch_zero_ki_case();
+	launch_slow_cruise_case();
+	launch_dropout_case();
+	launch_restall_case();
+	launch_emi_case();
 #endif
 #if !CONFIG_APP_CONTROL_INSTANT_TACHOMETER
 	count_ema_case();
+	launch_windup_off_case();
 #endif
 	puts(CONFIG_APP_CONTROL_INSTANT_TACHOMETER
 		 ? "PASS car PID measures pulse-interval speed (UMB-42)"

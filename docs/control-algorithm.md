@@ -96,6 +96,17 @@ rest when more than 500 ms have passed without a pulse. With the option off the 
 the per-tick pulse count (0 on any pulse-less tick) and it is zeroed after >500 ms without
 a pulse. The control.c stuck/stall checks keep the 500 ms rule.
 
+Launch windup (UMB-40, option on): on a launch from rest the first pulse can take ~1 s, and
+the integral keeps winding up meanwhile (it is not frozen: the car may need the extra
+throttle to break away). The launch arms on a forward edge from rest (including a recent
+stop, >500 ms without a pulse); mid-drive it re-arms only when the 1 s PID reading has
+decayed below 0.10 m/s (wheel really stopped, ~0.94 s without a pulse). Slow cruise
+(>= 0.12 m/s) and dropouts shorter than ~0.9 s never re-arm. On the first plausible pulse
+after arming (not an EMI double pulse) a positive integral is capped so that its term is
+at most `LAUNCH_I_CAP_US` (10 us) instead of zeroed, which keeps the ESC above the
+breakaway floor (ff + 10 us); a negative one is kept. This reduces the overshoot above the
+target that followed (not yet measured on the car).
+
 ```
 ref = slew_limited_setpoint(target_speed, spd_slew)   # optional ramp
 error = ref - filtered_speed

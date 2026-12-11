@@ -43,6 +43,9 @@ static uint32_t pid_implausible_ticks; /* consecutive implausible readings */
 static int64_t pid_prev_ms;
 /* Start boost: edge on forward command from rest */
 static int64_t kick_until_ms;
+static bool launch_pending; /* UMB-40: launch from rest, no pulse yet */
+/* UMB-40: I term (ESC us) kept at the first pulse, so the ESC stays above breakaway */
+#define LAUNCH_I_CAP_US 10.0f
 static float kick_prev_pid_ref;
 /* Last PID tick term contributions (ESC us), telemetry only */
 static float pid_p_term;
@@ -203,6 +206,7 @@ void car_pid_reset(void)
 	target_speed = 0;
 	pid_ref_applied = 0;
 	kick_until_ms = 0;
+	launch_pending = false;
 	kick_prev_pid_ref = 0;
 	pid_p_term = 0;
 	pid_i_term = 0;
@@ -309,12 +313,29 @@ void car_pid_control(void)
 	    pid_filtered >= pid_ref_applied * 0.78f) {
 		kick_until_ms = 0;
 	}
+	/* UMB-40: arm on a launch from rest (edge, incl. a recent stop), or mid-drive
+	 * only once the 1 s PID reading has really decayed (wheel stopped). */
+	if (IS_ENABLED(CONFIG_APP_CONTROL_INSTANT_TACHOMETER) && want_fwd && !launch_pending &&
+	    ((!had_fwd && (pid_filtered < 0.10f || stale_rest)) || pid_filtered < 0.10f)) {
+		launch_pending = true;
+	}
 	kick_prev_pid_ref = pid_ref_applied;
 
 	/* PID — derivative on measurement (no kick on target change) */
 	float error = pid_ref_applied - pid_filtered;
 	pid_integral += error * dt;
 	pid_integral = CLAMP(pid_integral, -50.0f, 50.0f);
+	/* UMB-40: on the first plausible pulse after a launch, cap the windup built
+	 * while waiting (keeps ff + cap above breakaway; negative I is kept). */
+	if (IS_ENABLED(CONFIG_APP_CONTROL_INSTANT_TACHOMETER)) {
+		bool pulse_ok = delta_cnt > 0 && pid_implausible_ticks == 0;
+		if (launch_pending && pulse_ok && c.pid_ki > 0.0f) {
+			pid_integral = MIN(pid_integral, LAUNCH_I_CAP_US / c.pid_ki);
+		}
+		if (pulse_ok || !want_fwd) {
+			launch_pending = false;
+		}
+	}
 	float deriv = -(pid_filtered - pid_prev_filtered) / dt;
 	pid_prev_filtered = pid_filtered;
 
