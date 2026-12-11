@@ -79,6 +79,22 @@ reference motion). **`0`** disables slew (instant command).
 
 The PID controller runs every control loop iteration (40 ms). Measured speed
 comes from the encoder (`taho`) and wheel diameter; it is **EMA-filtered** (α=0.7).
+With `CONFIG_APP_CONTROL_INSTANT_TACHOMETER` (default) the input is the pulse-interval
+speed `max(last interval, time since last pulse)`, read without advancing the shared
+count window (`taho_peek_pid_speed()`), so it decays smoothly between pulses at low speed.
+It reads 0 after a 1 s PID stale window (`TAHO_PID_STALE_US`; 0.094 m/s at 1 s, below the
+0.12 launch floor after ~0.79 s) instead of 500 ms, which would zero speeds below
+~0.19 m/s between pulses. Plausibility is judged on the speed implied by the last pulse
+interval alone: above 10 m/s (EMI double pulse) the reading is implausible and stays so
+until a pulse with a plausible interval arrives (it does not become plausible again as it
+ages). The PID holds its previous measured value for up to 3 consecutive implausible
+ticks (`TAHO_PID_HOLD_TICKS`), then falls back to the per-tick pulse count: sustained
+chatter then reads high (power is cut, the safe direction) and a stalled wheel reads 0
+within a few ticks. Because the 1 s window leaves a stopped wheel reading 0.19..0.12 m/s,
+the launch decisions (start kick, corner kick, launch floor) also treat the wheel as at
+rest when more than 500 ms have passed without a pulse. With the option off the input is
+the per-tick pulse count (0 on any pulse-less tick) and it is zeroed after >500 ms without
+a pulse. The control.c stuck/stall checks keep the 500 ms rule.
 
 ```
 ref = slew_limited_setpoint(target_speed, spd_slew)   # optional ramp

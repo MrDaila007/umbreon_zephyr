@@ -125,6 +125,11 @@ float taho_peek_instant_speed(void)
 {
 	return 0;
 }
+bool taho_peek_pid_speed(float *out)
+{
+	*out = 0.0f;
+	return true;
+}
 uint32_t taho_get_count(void)
 {
 	return 0;

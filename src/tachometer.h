@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* ─── Tachometer: Hall sensor on GP13, 2 magnets/rev (RISING edge interrupt) ── */
@@ -18,6 +19,22 @@ float taho_get_instant_speed(void);
 
 /* taho_get_instant_speed() without side effects: spikes use taho_peek_speed(). */
 float taho_peek_instant_speed(void);
+
+/* Stale window of the PID speed reading: at 1 s the pulse-interval estimate
+ * is ~0.094 m/s (2 pulses/rev, 60 mm wheel), below the 0.12 launch floor. */
+#define TAHO_PID_STALE_US 1000000U
+
+/* Consecutive implausible PID readings held at the previous measurement
+ * before the caller falls back to the per-tick pulse count. */
+#define TAHO_PID_HOLD_TICKS 3U
+
+/* Pulse-interval speed for the speed PID: pure (no mutex, no count/EMA window),
+ * 0 after TAHO_PID_STALE_US without a pulse. Returns false and leaves *out
+ * untouched when the reading is implausible (>10 m/s, EMI double pulse); the
+ * caller should hold its previous measurement (see TAHO_PID_HOLD_TICKS).
+ * Plausibility is judged on the last interval alone, so the reading stays
+ * implausible until a pulse with a plausible interval arrives. */
+bool taho_peek_pid_speed(float *out);
 
 /* The estimate the control loop feeds to the speed PID and stall/maneuver
  * checks (instant with CONFIG_APP_CONTROL_INSTANT_TACHOMETER, else count/EMA;

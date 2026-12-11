@@ -159,27 +159,54 @@ float taho_peek_speed(void)
 	return taho_time_since_last_us() > 500000 ? 0.0f : speed;
 }
 
-/* Use the pulse interval aged by elapsed time; implausible speeds fall back
- * to the count/EMA estimate via the supplied getter. */
-static float instant_speed(float (*fallback)(void))
+/* Pulse-interval speed aged by elapsed time. Returns false when the reading
+ * is implausible (>10 m/s, EMI double pulse); *speed is then left untouched.
+ * interval_only: judge plausibility on the speed implied by the last interval
+ * alone (stays implausible until a pulse with a plausible interval arrives);
+ * otherwise on the aged period, which lets an implausible reading decay into
+ * the plausible range.
+ * last_cyc is read before now_cyc so a pulse landing in between can only make
+ * the age slightly larger, never negative (an unsigned wrap). A pulse between
+ * the last_cyc and interval reads can pair a new interval with the old
+ * timestamp for one tick: harmless, it reads slightly low (ISR writes interval
+ * before last_cyc). No mutex, no count/EMA window access. */
+static bool pulse_speed(uint32_t stale_us, bool interval_only, float *speed)
 {
 	struct car_settings c;
 	settings_get_copy(&c);
 
-	uint32_t now_cyc = k_cycle_get_32();
 	uint32_t last_cyc = (uint32_t)atomic_get(&taho_last_cyc);
 	uint32_t interval_us = (uint32_t)atomic_get(&taho_interval);
+	uint32_t now_cyc = k_cycle_get_32();
 	uint32_t elapsed_us = cyc_delta_us(last_cyc, now_cyc);
 
-	if (interval_us == 0U || elapsed_us > 500000U || c.encoder_holes <= 0) {
-		return 0.0f;
+	if (interval_us == 0U || elapsed_us > stale_us || c.encoder_holes <= 0) {
+		*speed = 0.0f;
+		return true;
 	}
 
 	/* An isolated short interval must decay as the pulse ages. */
 	uint32_t period_us = MAX(interval_us, elapsed_us);
-	float speed = ((float)M_PI * c.wheel_diam_m * 1000000.0f) /
-		      ((float)c.encoder_holes * (float)period_us);
-	return speed > 10.0f ? fallback() : speed;
+	float v = ((float)M_PI * c.wheel_diam_m * 1000000.0f) /
+		  ((float)c.encoder_holes * (float)period_us);
+	float v_plaus = v;
+	if (interval_only) {
+		v_plaus = ((float)M_PI * c.wheel_diam_m * 1000000.0f) /
+			  ((float)c.encoder_holes * (float)interval_us);
+	}
+	if (v_plaus > 10.0f) {
+		return false;
+	}
+	*speed = v;
+	return true;
+}
+
+/* Implausible speeds fall back to the count/EMA estimate via the supplied getter. */
+static float instant_speed(float (*fallback)(void))
+{
+	float speed;
+
+	return pulse_speed(500000U, false, &speed) ? speed : fallback();
 }
 
 /* Fallback advances the count/EMA estimate (takes taho_speed_mutex). */
@@ -191,6 +218,11 @@ float taho_get_instant_speed(void)
 float taho_peek_instant_speed(void)
 {
 	return instant_speed(taho_peek_speed);
+}
+
+bool taho_peek_pid_speed(float *out)
+{
+	return pulse_speed(TAHO_PID_STALE_US, true, out);
 }
 
 float taho_peek_control_speed(void)
@@ -208,8 +240,10 @@ uint32_t taho_get_count(void)
 
 uint32_t taho_time_since_last_us(void)
 {
-	uint32_t now_cyc = k_cycle_get_32();
+	/* last_cyc first: a pulse between the reads makes the age slightly
+	 * larger, but can't make it wrap */
 	uint32_t last_cyc = (uint32_t)atomic_get(&taho_last_cyc);
+	uint32_t now_cyc = k_cycle_get_32();
 	return cyc_delta_us(last_cyc, now_cyc);
 }
 

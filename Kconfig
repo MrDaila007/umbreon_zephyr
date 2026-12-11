@@ -204,10 +204,17 @@ config APP_CONTROL_INSTANT_TACHOMETER
 	default y
 	help
 	  Use the last-pulse interval speed calculation for RUN control,
-	  stuck, stall, and maneuver stop checks. This matches the older
+	  stuck, stall, and maneuver stop checks, and as the measured speed
+	  of the speed PID (manual and race). This matches the older
 	  Arduino-style behavior and avoids the mutex/EMA latency of the
-	  filtered tachometer speed path. Disable to use filtered speed in
-	  control decisions.
+	  filtered tachometer speed path; at low speed the PID no longer sees
+	  0 or 1 pulse per tick, which caused jerky motor torque (the PID
+	  uses a 1 s stale window; a >10 m/s interval is implausible, held
+	  for up to 3 ticks, then the per-tick count is used; after 500 ms
+	  without a pulse launch kick/floor treat the wheel as at rest;
+	  stuck/stall checks keep 500 ms). Disable to use the per-tick pulse
+	  count/EMA speed in the PID (0 on pulse-less ticks, zeroed after
+	  500 ms) and the filtered speed in control decisions.
 
 config APP_RUN_PROFILING
 	bool "Emit RUN loop timing profiler telemetry"

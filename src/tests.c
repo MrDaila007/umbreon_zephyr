@@ -33,6 +33,37 @@
 
 LOG_MODULE_REGISTER(tests, LOG_LEVEL_INF);
 
+/* One step of the speed PID measurement (same source/filter/stale rule as
+ * car_pid_control()) for the tuning tests: they must identify the plant as
+ * the PID sees it. `dc` is the pulse count since the previous sample. */
+static float pid_measure_step(const struct car_settings *cfg, uint32_t dc,
+			      float dt, float prev_filtered,
+			      uint32_t *implausible_ticks)
+{
+	float raw = 0.0f;
+	float filtered;
+	uint32_t stale_us = 500000U;
+	bool use_counts = !IS_ENABLED(CONFIG_APP_CONTROL_INSTANT_TACHOMETER);
+
+	if (IS_ENABLED(CONFIG_APP_CONTROL_INSTANT_TACHOMETER)) {
+		if (taho_peek_pid_speed(&raw)) {
+			*implausible_ticks = 0;
+		} else if (*implausible_ticks < TAHO_PID_HOLD_TICKS) {
+			(*implausible_ticks)++;
+			raw = prev_filtered; /* implausible: hold briefly */
+		} else {
+			use_counts = true; /* sustained: per-tick count */
+		}
+		stale_us = TAHO_PID_STALE_US;
+	}
+	if (use_counts && cfg->encoder_holes > 0) {
+		raw = (dc / (float)cfg->encoder_holes) *
+		      ((float)M_PI * cfg->wheel_diam_m) / dt;
+	}
+	filtered = 0.7f * raw + 0.3f * prev_filtered;
+	return taho_time_since_last_us() > stale_us ? 0.0f : filtered;
+}
+
 /* ─── Cancellation ────────────────────────────────────────────────────────── */
 /* Each test returns as soon as a guarded write or sleep reports a cancel; the
  * stop source has already written neutral. Tests never feed the watchdog:
@@ -213,6 +244,7 @@ static void test_autotune(void)
 
 	bool relay_high = true;
 	float filtered = 0;
+	uint32_t implausible_ticks = 0;
 	float speed_peak = 0, speed_trough = 999.0f;
 	uint32_t prev_cnt = 0;
 	int64_t prev_ms = k_uptime_get();
@@ -241,12 +273,8 @@ static void test_autotune(void)
 		uint32_t cnt = taho_get_count();
 		uint32_t dc = cnt - prev_cnt;
 		prev_cnt = cnt;
-		float raw = (dc / (float)cfg.encoder_holes) *
-			    ((float)M_PI * cfg.wheel_diam_m) / dt;
-		filtered = 0.7f * raw + 0.3f * filtered;  /* match PID filter */
-		if (taho_time_since_last_us() > 500000) {
-			filtered = 0;
-		}
+		filtered = pid_measure_step(&cfg, dc, dt, filtered,
+				    &implausible_ticks);  /* match PID */
 
 		if (filtered > speed_peak)   speed_peak = filtered;
 		if (filtered < speed_trough) speed_trough = filtered;
@@ -445,6 +473,7 @@ static void test_pidtune(void)
 		/* Apply ESC step */
 		uint32_t prev_cnt = taho_get_count();
 		float filtered = 0;
+		uint32_t implausible_ticks = 0;
 		int ns = 0;
 		int64_t t0 = k_uptime_get();
 		int64_t prev_t = t0;
@@ -472,11 +501,8 @@ static void test_pidtune(void)
 			uint32_t cnt = taho_get_count();
 			uint32_t dc = cnt - prev_cnt;
 			prev_cnt = cnt;
-			float raw = (dc / (float)cfg.encoder_holes) *
-				    ((float)M_PI * cfg.wheel_diam_m) / dt;
-			filtered = 0.7f * raw + 0.3f * filtered;
-			if (taho_time_since_last_us() > 500000)
-				filtered = 0;
+			filtered = pid_measure_step(&cfg, dc, dt, filtered,
+					    &implausible_ticks);
 
 			/* Safety: abort step if speed exceeds limit */
 			if (filtered > PTUNE_MAX_SPEED) {

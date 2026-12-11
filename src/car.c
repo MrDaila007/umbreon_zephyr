@@ -39,6 +39,7 @@ static float pid_integral;
 static float pid_prev_filtered;  /* for derivative-on-measurement */
 static float pid_filtered;
 static uint32_t pid_prev_cnt;
+static uint32_t pid_implausible_ticks; /* consecutive implausible readings */
 static int64_t pid_prev_ms;
 /* Start boost: edge on forward command from rest */
 static int64_t kick_until_ms;
@@ -197,6 +198,7 @@ void car_pid_reset(void)
 	pid_prev_filtered = 0;
 	pid_filtered = 0;
 	pid_prev_cnt = taho_get_count();
+	pid_implausible_ticks = 0;
 	pid_prev_ms = 0;
 	target_speed = 0;
 	pid_ref_applied = 0;
@@ -236,20 +238,42 @@ void car_pid_control(void)
 	}
 	pid_prev_ms = now_ms;
 
-	/* Count-based speed measurement */
+	/* Always keep the count bookkeeping current (Kconfig-off path and a
+	 * clean switch-over); only the measurement source differs. */
 	uint32_t cnt = taho_get_count();
 	uint32_t delta_cnt = cnt - pid_prev_cnt;
 	pid_prev_cnt = cnt;
 
 	float raw_speed = 0.0f;
-	if (c.encoder_holes > 0) {
+	bool use_counts = !IS_ENABLED(CONFIG_APP_CONTROL_INSTANT_TACHOMETER);
+	if (IS_ENABLED(CONFIG_APP_CONTROL_INSTANT_TACHOMETER)) {
+		/* Pulse-interval speed: decays smoothly between pulses instead of
+		 * jumping 0 <-> 1 pulse/tick at low speed. Peek variant: must not
+		 * advance the shared count/EMA window (control.c, tests.c). */
+		if (taho_peek_pid_speed(&raw_speed)) {
+			pid_implausible_ticks = 0;
+		} else if (pid_implausible_ticks < TAHO_PID_HOLD_TICKS) {
+			/* Implausible (>10 m/s EMI double pulse): hold briefly. */
+			pid_implausible_ticks++;
+			raw_speed = pid_filtered;
+		} else {
+			/* Sustained: per-tick count (chatter reads high = safe,
+			 * a stalled wheel reads 0). */
+			use_counts = true;
+		}
+	}
+	if (use_counts && c.encoder_holes > 0) {
+		/* Count-based speed measurement */
 		raw_speed = (delta_cnt / (float)c.encoder_holes) *
 			    ((float)M_PI * c.wheel_diam_m) / dt;
 	}
 
 	/* EMA filter (0.7 = responsive, 0.3 = smooth) */
 	pid_filtered = 0.7f * raw_speed + 0.3f * pid_filtered;
-	if (taho_time_since_last_us() > 500000) {
+	/* On-path: 1 s window (a 500 ms one zeroes <0.19 m/s again). */
+	uint32_t since_pulse_us = taho_time_since_last_us();
+	if (since_pulse_us >
+	    (IS_ENABLED(CONFIG_APP_CONTROL_INSTANT_TACHOMETER) ? TAHO_PID_STALE_US : 500000U)) {
 		pid_filtered = 0;
 	}
 
@@ -267,12 +291,17 @@ void car_pid_control(void)
 		pid_ref_applied = target_speed;
 	}
 
+	/* On-path: the 1 s window keeps a stopped wheel reading 0.19..0.12 m/s,
+	 * so launch decisions also treat >500 ms without a pulse as at rest. */
+	bool stale_rest = IS_ENABLED(CONFIG_APP_CONTROL_INSTANT_TACHOMETER) &&
+			  since_pulse_us > 500000U;
+
 	/* Kick-off pulse: % of forward ESC span for kick_ms after forward edge from rest */
 	bool want_fwd = pid_ref_applied > 0.02f;
 	bool had_fwd = kick_prev_pid_ref > 0.02f;
 	if (!want_fwd) {
 		kick_until_ms = 0;
-	} else if (!had_fwd && pid_filtered < 0.10f && c.kick_pct > 0.05f &&
+	} else if (!had_fwd && (pid_filtered < 0.10f || stale_rest) && c.kick_pct > 0.05f &&
 		   c.kick_ms > 0) {
 		kick_until_ms = now_ms + c.kick_ms;
 	}
@@ -308,13 +337,13 @@ void car_pid_control(void)
 			kick_us = 60.0f;
 		}
 	}
-	if (want_fwd && pid_filtered < 0.12f) {
+	if (want_fwd && (pid_filtered < 0.12f || stale_rest)) {
 		int steer_abs = steer_last_cmd < 0 ? -steer_last_cmd : steer_last_cmd;
 		corner_kick_us = (steer_abs * c.corner_kick_us) / 1000;
 	}
 
 	int esc_val = NEUTRAL_SPEED + (int)(output + kick_us) + corner_kick_us;
-	if (want_fwd && pid_filtered < 0.12f) {
+	if (want_fwd && (pid_filtered < 0.12f || stale_rest)) {
 		int launch_floor = c.min_speed + (int)kick_us + corner_kick_us;
 		esc_val = MAX(esc_val, launch_floor);
 	}
