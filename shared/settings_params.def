@@ -74,7 +74,7 @@ SETTINGS_PARAM(KD, pid_kd, FLOAT, 0, 2000, 4.16, 0.05, 0.5, 1,
 SETTINGS_GROUP_END(PID)
 
 SETTINGS_GROUP_BEGIN(SPEED_ESC, "Speed/ESC", "⏱")
-SETTINGS_PARAM(MSP, min_speed, INT, 1500, 2000, 1540, 5, 20, 1,
+SETTINGS_PARAM(MSP, min_speed, INT, 1500, 2000, 1535, 5, 20, 1,
 	"Min Spd", "Min Spd µs", "µs",
 	"Minimum forward ESC pulse; PID feedforward floor / motor dead-zone compensation",
 	"Минимальная команда ESC для движения вперёд (µs).")
@@ -86,11 +86,11 @@ SETTINGS_PARAM(BSP, min_bspeed, INT, 1000, 1500, 1460, 5, 20, 1,
 	"Min Bck", "Min Rev µs", "µs",
 	"Reverse ESC pulse used by direct `car_write_speed(-x)` mapping endpoint",
 	"Минимальная команда ESC для заднего хода (µs).")
-SETTINGS_PARAM(KOP, kick_pct, FLOAT, 0, 80, 18.0, 0.5, 2, 1,
+SETTINGS_PARAM(KOP, kick_pct, FLOAT, 0, 80, 25.0, 0.5, 2, 1,
 	"Kick %", "Kick %", "%",
 	"Start-kick strength; percent of forward ESC span `(XSP - 1500)`",
 	"Стартовый буст: добавочный % от диапазона ESC на время KOM.")
-SETTINGS_PARAM(KOM, kick_ms, INT, 0, 5000, 300, 10, 50, 1,
+SETTINGS_PARAM(KOM, kick_ms, INT, 0, 5000, 400, 10, 50, 1,
 	"Kick ms", "Kick ms", "ms",
 	"Start-kick duration after forward command from rest",
 	"Длительность стартового буста (мс).")

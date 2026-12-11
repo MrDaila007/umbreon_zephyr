@@ -482,11 +482,11 @@ Sensor distance units match `$SNS` output and current firmware constants
 | KP | PID proportional gain | 66.4 | 0..5000 |  |
 | KI | PID integral gain | 243.5 | 0..10000 |  |
 | KD | PID derivative gain | 4.16 | 0..2000 |  |
-| MSP | Minimum forward ESC pulse; PID feedforward floor / motor dead-zone compensation | 1540 | 1500..2000 | µs |
+| MSP | Minimum forward ESC pulse; PID feedforward floor / motor dead-zone compensation | 1535 | 1500..2000 | µs |
 | XSP | Maximum forward ESC pulse; final PID output clamp | 1600 | 1500..2000 | µs |
 | BSP | Reverse ESC pulse used by direct `car_write_speed(-x)` mapping endpoint | 1460 | 1000..1500 | µs |
-| KOP | Start-kick strength; percent of forward ESC span `(XSP - 1500)` | 18.0 | 0..80 | % |
-| KOM | Start-kick duration after forward command from rest | 300 | 0..5000 | ms |
+| KOP | Start-kick strength; percent of forward ESC span `(XSP - 1500)` | 25.0 | 0..80 | % |
+| KOM | Start-kick duration after forward command from rest | 400 | 0..5000 | ms |
 | CKU | Extra launch ESC microseconds at full steering lock while speed is below ~0.12 m/s | 30 | 0..120 | µs |
 | MNP | Servo angle at full left command | 60 | 0..180 | ° |
 | XNP | Servo angle at full right command | 120 | 0..180 | ° |

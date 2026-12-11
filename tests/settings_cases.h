@@ -37,7 +37,7 @@ static void settings_invalid_cases(void)
 			     "FOD=2001",
 			     "WDM=0",
 			     "MSP=1800",
-			     "XSP=1539",
+			     "XSP=1534",
 			     "KP=-1",
 			     "SPD1=5.01",
 			     "RCW=true",
