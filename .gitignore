@@ -46,3 +46,6 @@ tests/test_vl53_driver
 .superpowers/
 docs/.obsidian/workspace*.json
 docs/.obsidian/cache
+graphify-out/cache/
+graphify-out/.graphify_python
+graphify-out/.graphify_root
