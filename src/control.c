@@ -1240,7 +1240,11 @@ bool control_set_manual(int steer, float speed)
 	bool ok = control_ready && drv_enabled && !recovery_pending && !recovery_active &&
 		  !cutoff_active;
 	if (ok) {
-		mode_generation++;
+		/* Only entering manual invalidates pending work. A refresh while
+		 * already manual must not: the tick treats a new generation as a
+		 * mode change and would reset the CSV divider (UMB-43). */
+		if (!manual_mode)
+			mode_generation++;
 		manual_steer = steer;
 		manual_speed = speed;
 		manual_mode = true;

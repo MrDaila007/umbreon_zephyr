@@ -635,6 +635,66 @@ static void timeout_thread_case(void)
 	assert(control_is_ready());
 	assert(timeout_thread_data.priority == 1 && timeout_thread_data.stack == 2048);
 }
+static int csv_lines(void)
+{
+	int n = 0;
+	for (const char *p = tx_log; *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : p + strlen(p)) {
+		long long ms;
+		int v[7];
+		if (sscanf(p, "%lld,%d,%d,%d,%d,%d,%d,%d,", &ms, &v[0], &v[1], &v[2], &v[3],
+			   &v[4], &v[5], &v[6]) == 8)
+			n++;
+	}
+	return n;
+}
+/* UMB-43: a same-mode $DRV must not reset per-mode state, so RUN CSV flows. */
+static void manual_telemetry_cases(void)
+{
+	reset();
+	config.loop_ms = 80;
+	assert(control_set_drv_enabled(true));
+	uint64_t gen = mode_generation;
+	assert(control_set_manual(100, 1));
+	assert(mode_generation == gen + 1); /* entering manual still invalidates */
+	gen = mode_generation;
+	control_step(&config, fake_now_ms);
+	clear_log();
+	int64_t last_drv = fake_now_ms;
+	for (int i = 0; i < 25; i++) { /* 2 s of 80 ms ticks, $DRV every 200 ms */
+		fake_now_ms += 80;
+		if (fake_now_ms - last_drv >= 200) {
+			assert(control_set_manual(100 + i, 1));
+			last_drv = fake_now_ms;
+		}
+		control_step(&config, fake_now_ms);
+		assert(esc > 0 && drv_enabled && manual_mode);
+	}
+	assert(mode_generation == gen); /* same-mode refresh does not bump */
+	assert(csv_lines() == 25 / CONFIG_APP_RUN_CSV_TELEMETRY_DIVIDER);
+	/* Timeout is still 500 ms after the last $DRV. */
+	fake_now_ms = last_drv + 499;
+	assert(manual_timeout_check() == 1 && esc > 0);
+	fake_now_ms = last_drv + 500;
+	assert(manual_timeout_check() == -1);
+	assert(esc == 0 && steer_out == 0 && !drv_enabled && !manual_mode);
+	/* After the stop: refused, and re-entering bumps again. */
+	gen = mode_generation;
+	assert(!control_set_manual(0, 1));
+	assert(control_set_drv_enabled(true));
+	assert(control_set_manual(0, 1));
+	gen = mode_generation;
+	control_cmd_stop("test");
+	assert(mode_generation > gen && !manual_mode);
+	assert(!control_set_manual(0, 1));
+	/* $DRVOFF then $DRVEN + $DRV enters manual afresh. */
+	assert(control_set_drv_enabled(true) && control_set_manual(5, 1));
+	gen = mode_generation;
+	assert(control_set_drv_enabled(false) && mode_generation > gen);
+	assert(!control_set_manual(0, 1));
+	assert(control_set_drv_enabled(true));
+	gen = mode_generation;
+	assert(control_set_manual(0, 1) && mode_generation == gen + 1);
+}
 int main(void)
 {
 	control_init(); /* actuator entry points are refused until control is up */
@@ -648,6 +708,7 @@ int main(void)
 	blackbox_hook_cases();
 	timeout_thread_case();
 	raw_hold_cases();
+	manual_telemetry_cases();
 	puts("PASS production control: deadline thread, rearm, stale work, 1000ms loop, recovery, "
 	     "cutoff, maneuver phases, $EV/$D1/$D2 hooks, black-box tick hook, idle gate, "
 	     "raw $ESC/$SRV 500 ms hold");

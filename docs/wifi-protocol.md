@@ -93,6 +93,8 @@ cancelled. A new `$DRVEN` is required before another `$DRV`, or use `$START`
 for autonomous mode. `$DRV` alone cannot rearm. The deadline is enforced by a
 separate priority-1 thread (2 KiB stack), independent of `LMS`, including 1000 ms.
 Fresh commands recompute the deadline; malformed commands do not extend it.
+A `$DRV` while already in manual drive only refreshes steer, speed and the deadline; it does not reset
+per-mode state, so RUN CSV telemetry keeps its normal divider rate in `MANUAL`.
 `$DRVEN`, `$DRVOFF`, `$START`, `$MONITOR`, and `$STOP` neutralize on transition.
 
 `$SRV` and `$ESC` are raw bench commands. They bypass PID and are accepted
