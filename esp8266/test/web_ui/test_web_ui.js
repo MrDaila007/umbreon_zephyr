@@ -187,27 +187,27 @@ function mapFrames(u, s6) {
   return Array.from(u.ctx.wl, a => a.length);
 }
 
-test('map: only hard-left/hard-right plotted by default, front and 45 deg ignored', () => {
+test('map: 90 and 45 deg side sensors plotted by default, front sensors ignored', () => {
   const u = load();
-  assert.deepStrictEqual(mapFrames(u, [500, 500, 500, 500, 500, 500]), [1, 0, 0, 0, 0, 1]);
+  assert.deepStrictEqual(mapFrames(u, [500, 500, 500, 500, 500, 500]), [1, 0, 1, 1, 0, 1]);
 });
 
 test('map: 9999, 0, 8190, 8191, <20 and >=2000 mm are never plotted', () => {
   for (const bad of [9999, 0, 8190, 8191, 19, 2000, 2500, -5]) {
     const u = load();
-    assert.deepStrictEqual(mapFrames(u, [bad, 500, 500, 500, 500, bad]), [0, 0, 0, 0, 0, 0], 'value ' + bad);
+    assert.deepStrictEqual(mapFrames(u, [bad, 500, bad, bad, 500, bad]), [0, 0, 0, 0, 0, 0], 'value ' + bad);
   }
   const u = load();
-  assert.deepStrictEqual(mapFrames(u, [20, 500, 500, 500, 500, 1999]), [1, 0, 0, 0, 0, 1], 'range edges are valid');
+  assert.deepStrictEqual(mapFrames(u, [20, 500, 500, 500, 500, 1999]), [1, 0, 1, 1, 0, 1], 'range edges are valid');
 });
 
-test('map: all-sensors toggle plots valid front/45 deg points, still drops invalid ones', () => {
+test('map: all-sensors toggle adds valid front points, still drops invalid ones', () => {
   const u = load();
   u.ctx.mAs(true);
-  assert.deepStrictEqual(mapFrames(u, [500, 9999, 600, 0, 700, 8190]), [1, 0, 1, 0, 1, 0]);
+  assert.deepStrictEqual(mapFrames(u, [500, 400, 600, 0, 700, 8190]), [1, 1, 1, 0, 1, 0]);
   u.ctx.mAs(false);
   assert.deepStrictEqual(Array.from(u.ctx.wl, a => a.length), [0, 0, 0, 0, 0, 0], 'toggle clears old points');
-  assert.deepStrictEqual(mapFrames(u, [500, 500, 500, 500, 500, 500]), [1, 0, 0, 0, 0, 1]);
+  assert.deepStrictEqual(mapFrames(u, [500, 500, 500, 500, 500, 500]), [1, 0, 1, 1, 0, 1]);
 });
 
 test('map: wall points land at the exact side positions (hard-right -y, hard-left +y)', () => {
@@ -219,6 +219,16 @@ test('map: wall points land at the exact side positions (hard-right -y, hard-lef
   assert.strictEqual(u.ctx.mh, 0);
   near(u.ctx.wl[0][0], [x + 0.253, y - 0.12 - 1.0]);
   near(u.ctx.wl[5][0], [x + 0.253, y + 0.12 + 1.0]);
+});
+
+test('map: 45 deg sensors land at the exact point (Right-45 -y side, Left-45 +y side)', () => {
+  const near = (p, e) => assert.ok(Math.abs(p[0] - e[0]) < 1e-6 && Math.abs(p[1] - e[1]) < 1e-6,
+    JSON.stringify(p) + ' vs ' + JSON.stringify(e));
+  const u = load();
+  mapFrames(u, [9999, 9999, 1000, 1000, 9999, 9999]);
+  const x = u.ctx.mx, y = u.ctx.my, c = Math.SQRT1_2;
+  near(u.ctx.wl[2][0], [x + 0.253 + c, y - 0.09 - c]);
+  near(u.ctx.wl[3][0], [x + 0.253 + c, y + 0.09 + c]);
 });
 
 test('map: 4-sensor layout plots only its two outer 45 deg sensors by default', () => {

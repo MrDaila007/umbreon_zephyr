@@ -134,7 +134,7 @@ button:active{background:#475569}
 <label class="fs" style="display:flex;align-items:center;gap:4px">
 <input type="checkbox" id="mL" onchange="mLt(this.checked)"> Light
 </label>
-<label class="fs" style="display:flex;align-items:center;gap:4px" title="Plot front and 45&deg; sensors too (debug)">
+<label class="fs" style="display:flex;align-items:center;gap:4px" title="Also plot the two front sensors (debug)">
 <input type="checkbox" id="mA" onchange="mAs(this.checked)"> All sensors
 </label>
 <span class="fs" id="mP">0, 0</span>
@@ -372,7 +372,7 @@ var ws,fc=0,di=null,lc='',gS=[],jA=false;
 var sn=4; // detected sensor count (4 or 6)
 // Sensor geometry configs: [angles_deg, lat_offsets, colors]
 var SN4={SS:[1,0,0,1],SD:[45,0,0,-45],SL:[.09,.04,-.04,-.09],SC:['#2ca02c','#1f77b4','#ff7f0e','#d62728'],LB:['Left','Front-Left','Front-Right','Right']};
-var SN6={SS:[1,0,0,0,0,1],SD:[-90,0,-45,45,0,90],SL:[-.12,-.04,-.09,.09,.04,.12],SC:['#e377c2','#ff7f0e','#d62728','#2ca02c','#1f77b4','#9467bd'],LB:['Hard-Right','Front-Right','Right','Left','Front-Left','Hard-Left']};
+var SN6={SS:[1,0,1,1,0,1],SD:[-90,0,-45,45,0,90],SL:[-.12,-.04,-.09,.09,.04,.12],SC:['#e377c2','#ff7f0e','#d62728','#2ca02c','#1f77b4','#9467bd'],LB:['Hard-Right','Front-Right','Right','Left','Front-Left','Hard-Left']};
 function SC(){return sn>=6?SN6:SN4}
 function Q(id){return document.getElementById(id)}
 
@@ -798,7 +798,7 @@ var TRL=600,WLL=400;
 var SF=.253,WB=.173,MX=28*Math.PI/180;
 
 function mOk(mm){return mm>=MP_MIN&&mm<MP_MAX}
-// Side sensors (90 deg; 45 deg on the 4-sensor layout) unless 'All sensors' is on
+// Side sensors: 90 deg and 45 deg (front sensors excluded) unless 'All sensors' is on
 function mUse(i,cfg){return mAll||cfg.SS[i]===1}
 function mAs(on){
 mAll=on;
