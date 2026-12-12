@@ -30,6 +30,8 @@ Vault home page. Open the `docs/` folder in Obsidian as the vault (not the repo 
 - Control algorithm, speed PID, launch: [[control-algorithm]]
 - Tuning guide: [[tuning-guide]]
 - WiFi / UART protocol, settings table: [[wifi-protocol]]
+- Physical test results and simulation parameters: [[robot/Physical tests]]
+- Raw bench and floor data: `data/bench/` (outside the vault, plain path; file list in `data/bench/README.md`)
 - Bench fault tests: [[bench-fault-tests]]
 - Zephyr porting notes: [[porting-notes]]
 - Self-hosted CI: [[self-hosted-ci]]
