@@ -178,6 +178,54 @@ test('Write sends only changed keys, including the formerly hidden ones', () => 
   assert.deepStrictEqual(u.sent, ['$SET:RCW=1,WST=-15,BFS=1.5']);
 });
 
+/* Track Map: points only from the 90 deg side sensors, never invalid readings.
+ * Firmware order: [Hard-Right, Front-Right, Right, Left, Front-Left, Hard-Left]. */
+function mapFrames(u, s6) {
+  const f = (t, s) => u.rx([t, ...s, 0, 0.5, 0.5, 0, 0].join(','));
+  f(1000, [9999, 9999, 9999, 9999, 9999, 9999]); /* first frame only seeds the clock */
+  f(1040, s6);
+  return Array.from(u.ctx.wl, a => a.length);
+}
+
+test('map: only hard-left/hard-right plotted by default, front and 45 deg ignored', () => {
+  const u = load();
+  assert.deepStrictEqual(mapFrames(u, [500, 500, 500, 500, 500, 500]), [1, 0, 0, 0, 0, 1]);
+});
+
+test('map: 9999, 0, 8190, 8191, <20 and >=2000 mm are never plotted', () => {
+  for (const bad of [9999, 0, 8190, 8191, 19, 2000, 2500, -5]) {
+    const u = load();
+    assert.deepStrictEqual(mapFrames(u, [bad, 500, 500, 500, 500, bad]), [0, 0, 0, 0, 0, 0], 'value ' + bad);
+  }
+  const u = load();
+  assert.deepStrictEqual(mapFrames(u, [20, 500, 500, 500, 500, 1999]), [1, 0, 0, 0, 0, 1], 'range edges are valid');
+});
+
+test('map: all-sensors toggle plots valid front/45 deg points, still drops invalid ones', () => {
+  const u = load();
+  u.ctx.mAs(true);
+  assert.deepStrictEqual(mapFrames(u, [500, 9999, 600, 0, 700, 8190]), [1, 0, 1, 0, 1, 0]);
+  u.ctx.mAs(false);
+  assert.deepStrictEqual(Array.from(u.ctx.wl, a => a.length), [0, 0, 0, 0, 0, 0], 'toggle clears old points');
+  assert.deepStrictEqual(mapFrames(u, [500, 500, 500, 500, 500, 500]), [1, 0, 0, 0, 0, 1]);
+});
+
+test('map: wall point is placed at the measured distance in metres', () => {
+  const u = load();
+  mapFrames(u, [1000, 9999, 9999, 9999, 9999, 9999]);
+  const p = u.ctx.wl[0][0], hr = [u.ctx.mx, u.ctx.my];
+  /* hard-right looks 90 deg right of heading 0 (heading ~0): same x, y 1 m lower */
+  assert.ok(Math.abs(Math.hypot(p[0] - (hr[0] + 0.253), p[1] - (hr[1] - 0.12)) - 1) < 0.01, JSON.stringify(p));
+});
+
+test('map: "All sensors" choice is persisted in localStorage', () => {
+  const u = load();
+  const saved = {};
+  u.ctx.localStorage.setItem = (k, v) => { saved[k] = v; };
+  u.ctx.mAs(true);
+  assert.deepStrictEqual(saved, { mapAll: '1' });
+});
+
 test('generated table in web_ui.cpp is up to date with settings_params.def', () => {
   const r = require('child_process').spawnSync('python3',
     [path.join(__dirname, '../../../tools/gen_settings.py'), '--check'], { encoding: 'utf8' });

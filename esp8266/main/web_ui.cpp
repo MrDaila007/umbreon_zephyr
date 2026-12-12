@@ -134,6 +134,9 @@ button:active{background:#475569}
 <label class="fs" style="display:flex;align-items:center;gap:4px">
 <input type="checkbox" id="mL" onchange="mLt(this.checked)"> Light
 </label>
+<label class="fs" style="display:flex;align-items:center;gap:4px" title="Plot front and 45&deg; sensors too (debug)">
+<input type="checkbox" id="mA" onchange="mAs(this.checked)"> All sensors
+</label>
 <span class="fs" id="mP">0, 0</span>
 </div>
 </div>
@@ -368,8 +371,8 @@ button:active{background:#475569}
 var ws,fc=0,di=null,lc='',gS=[],jA=false;
 var sn=4; // detected sensor count (4 or 6)
 // Sensor geometry configs: [angles_deg, lat_offsets, colors]
-var SN4={SD:[45,0,0,-45],SL:[.09,.04,-.04,-.09],SC:['#2ca02c','#1f77b4','#ff7f0e','#d62728'],LB:['Left','Front-Left','Front-Right','Right']};
-var SN6={SD:[-90,0,-45,45,0,90],SL:[-.12,-.04,-.09,.09,.04,.12],SC:['#e377c2','#ff7f0e','#d62728','#2ca02c','#1f77b4','#9467bd'],LB:['Hard-Right','Front-Right','Right','Left','Front-Left','Hard-Left']};
+var SN4={SS:[1,0,0,1],SD:[45,0,0,-45],SL:[.09,.04,-.04,-.09],SC:['#2ca02c','#1f77b4','#ff7f0e','#d62728'],LB:['Left','Front-Left','Front-Right','Right']};
+var SN6={SS:[1,0,0,0,0,1],SD:[-90,0,-45,45,0,90],SL:[-.12,-.04,-.09,.09,.04,.12],SC:['#e377c2','#ff7f0e','#d62728','#2ca02c','#1f77b4','#9467bd'],LB:['Hard-Right','Front-Right','Right','Left','Front-Left','Hard-Left']};
 function SC(){return sn>=6?SN6:SN4}
 function Q(id){return document.getElementById(id)}
 
@@ -783,9 +786,26 @@ function eX(){KX();Q('eS').value=1500;Q('eV').textContent='1500'}
 // --- Track Map ---
 var mx=0,my=0,mh=0,mp=0,ms=150,mo=0,mn=0;
 var tr=[],wl=[[],[],[],[]],md=false;
-var mOn=true,mLi=false;
+var mOn=true,mLi=false,mAll=false;
+// Valid ToF range for the map (mm). The car reports 9999 for no target/invalid,
+// clamps good readings at 2000 (MAX_SENSOR_RANGE), and the raw VL53L0X overflow
+// is 8190/8191, so anything outside [MP_MIN,MP_MAX) is "no point", never a far wall.
+// MP_MIN: below ~20 mm the VL53L0X is unreliable; 0 means no reading.
+var MP_MIN=20,MP_MAX=2000;
+try{mAll=localStorage.getItem('mapAll')==='1'}catch(e){}
+Q('mA').checked=mAll;
 var TRL=600,WLL=400;
 var SF=.253,WB=.173,MX=28*Math.PI/180;
+
+function mOk(mm){return mm>=MP_MIN&&mm<MP_MAX}
+// Side sensors (90 deg; 45 deg on the 4-sensor layout) unless 'All sensors' is on
+function mUse(i,cfg){return mAll||cfg.SS[i]===1}
+function mAs(on){
+mAll=on;
+try{localStorage.setItem('mapAll',on?'1':'0')}catch(e){}
+for(var i=0;i<sn;i++)wl[i]=[];
+md=true;
+}
 
 function mLt(on){
 mLi=on;
@@ -806,7 +826,8 @@ tr.push([mx,my]);if(tr.length>TRL)tr.shift();
 if(!mLi){
 var cfg=SC(),ch=Math.cos(mh),sh=Math.sin(mh),i,dm,sx,sy,ra;
 for(i=0;i<sn;i++){
-dm=sv[i]/10000;if(dm<=0||dm>=8)continue;
+if(!mUse(i,cfg)||!mOk(sv[i]))continue;
+dm=sv[i]/1000;
 sx=mx+SF*ch-cfg.SL[i]*sh;sy=my+SF*sh+cfg.SL[i]*ch;
 ra=mh+cfg.SD[i]*Math.PI/180;
 if(!wl[i])wl[i]=[];
@@ -850,6 +871,7 @@ ctx.moveTo(cp[0],cp[1]);ctx.lineTo(cp[0]+14*Math.cos(-mh),cp[1]+14*Math.sin(-mh)
 if(!mLi){
 var ch2=Math.cos(mh),sh2=Math.sin(mh);
 for(i=0;i<sn;i++){
+if(!mUse(i,cfg))continue;
 var sx2=mx+SF*ch2-cfg.SL[i]*sh2,sy2=my+SF*sh2+cfg.SL[i]*ch2;
 var ra2=mh+cfg.SD[i]*Math.PI/180;
 var sp2=tx(sx2,sy2),ep=tx(sx2+.5*Math.cos(ra2),sy2+.5*Math.sin(ra2));
