@@ -2,7 +2,7 @@
 tags: [design, sensors, safety]
 date: 2026-12-12
 updated: 2026-12-12
-status: draft-v2
+status: draft-v3
 ---
 
 # Design: ToF degraded modes and per-sensor restart
@@ -26,7 +26,17 @@ Recorded in [[decisions/ADR-005 ToF degraded operation]]. Status: accepted.
 | D5 | Two restart modes, full and fast, selectable; an experiment decides whether fast is safe | 5.4, 5.5 |
 | D6 | A missing sensor is shown as INACTIVE, never 9999 or a distance. Per-sensor status: working / booting / restarting / waiting (+ inactive / failed) | 7 |
 
-Not decided: the pit-stop procedure (section 9) is a proposal for owner review.
+Second round, same day (also accepted, ADR-005 #7–#11):
+
+| # | Decision | Applied in |
+|---|---|---|
+| D7 | `$START` after a pit stop is allowed with fewer than six sensors: the car runs at the degraded level the critical-set rule gives. If the critical set fails, `$START` is refused as today | 4.4, 9.2 |
+| D8 | The firmware never gates `$START` on pit time. The judges time the pit. The web UI marks the pit start and shows a running timer since `$PIT`; the 60 s buzzer cue stays informational | 7.3, 8, 9.2 |
+| D9 | The car never decides on a pit stop. It only reports "stuck, help" (buzzer + `$EV`) and keeps running its normal stuck recovery | 8, 9.3 |
+| D10 | No regulations PDF: `regulations-notes.md` is the source. [UNKNOWN] only where the notes are silent | 9 |
+| D11 | `DSP1`–`DSP3` and `TRM` become settings in `shared/settings_params.def`: default + range, stored in NVS, changed at runtime by `$SET` outside a race or in the pit, visible in the web UI | 10 |
+
+Still a proposal: the details of the pit check (9.1 options B/C, 9.2 steps 2–6).
 
 ## 1. Summary
 
@@ -36,7 +46,7 @@ Not decided: the pit-stop procedure (section 9) is a proposal for owner review.
 - The "Right 45°" 9999 in the bench soak was the **scene, not a defect** (2.4): a fresh no-echo sample is valid "far" data.
 - Per-sensor restart runs in a new low-priority worker; the other five keep measuring. Sensors are released one at a time behind a 0x29 exclusivity probe.
 - Restart mode `TRM`: full calibration (default, 0.3–0.5 s to valid) or fast stored-SPAD (≈ 0.1–0.15 s [estimate]), allowed only after the experiment in 5.5 passes.
-- Pit stop (proposal): `$PIT` (web UI) or encoder long hold → motors safe, full array restart, IMU re-bias, ready signal; re-entry only by operator `$START`.
+- Pit stop: entered only by a human (`$PIT`), never by the car. Motors safe, full array restart, IMU re-bias, ready signal; re-entry by operator `$START`, also with < 6 sensors if the critical set holds; no firmware time gate. The car only reports "stuck, help" (`STUCK_HELP`, two-tone warble).
 
 ## 2. Facts the design rests on
 
@@ -294,7 +304,7 @@ Every status other than `W` counts as MISSING and is shown as **INACTIVE**; the 
 | CSV header / rows | `#ms,s0..s5,steer,speed,target,yaw,heading` | `...,heading,sst,mode`; `sst` = six letters in index order (`WWPWWW`); `mode` = `F` FULL, `R` REDUCED, `S` STOPPED_RESTARTING, `U` RESUME, `X` FAILED_STOP, `P` PIT, `-` idle; non-W sensor columns = −1 |
 | `$SNS` | `$SNS:d0..d5,online=<n>,restarts=<n>` | `,st=<6 letters>,mode=<m>,cap=<pct>` |
 | `$SNSSTAT` | per-sensor counters | `,st=<c>,fails=<k>,backoff=<ms>,cal=full\|fast,rst_ms=<last>` |
-| `$EV` (bench builds) | `SNS_OFF/ON`, `SNS_REC` | `SNS_ST,idx=i,from=c,to=c,why=nack\|stale\|status\|frozen\|coll\|bus\|pit\|boot`; `SNS_RST,idx=i,state=start\|ok\|fail,step=n,ms=t,try=k,cal=full\|fast`; `SNS_COLL,mask=..`; `SNS_MODE,mode=..,valid=0x3f,cap=<pct>`; `PIT,state=..,src=..` |
+| `$EV` (bench builds) | `SNS_OFF/ON`, `SNS_REC` | `SNS_ST,idx=i,from=c,to=c,why=nack\|stale\|status\|frozen\|coll\|bus\|pit\|boot`; `SNS_RST,idx=i,state=start\|ok\|fail,step=n,ms=t,try=k,cal=full\|fast`; `SNS_COLL,mask=..`; `SNS_MODE,mode=..,valid=0x3f,cap=<pct>`; `PIT,state=..,src=..`; `STUCK_HELP,state=on\|off,trig=<n>,secs=<s>` (also in race builds, see 9.3) |
 | `$RUN` | state 0–6 | state 6 = STOPPED_RESTARTING (existing value); no new field |
 | `$STS` | RUN/STARTING/MONITOR/STOP | `$STS:PIT` |
 | `$BBOX` flags | bits 1–16 | 32 REDUCED, 64 STOPPED_RESTARTING, 128 PIT (`flags` is `uint8_t`, `blackbox.h:58`) [VERIFIED room]; `mintof` over WORKING sensors only |
@@ -306,7 +316,8 @@ Race builds have no `$EV` (`race.conf:11`) [VERIFIED], so CSV `sst`/`mode` and t
 - Sensor tiles: `W` → distance (9999 → "—", far); other letters → **INACTIVE** in grey with a sub-label (BOOT / RESTART / WAIT / STALE / FAIL).
 - A mode badge next to the RUN state. `RS_N` gains index 6 (`SNS_RESTART`): it lists only 0–5 today (`web_ui.cpp:491`) [VERIFIED].
 - The track map and anti-collision use a sensor only when its letter is `W`. Today the map on `fix/web-map-side-sensors` already drops values outside [20, 2000) mm (`mOk`), and anti-collision `cA()` skips `d ≤ 0` (`web_ui.cpp:724-731`) [VERIFIED], so −1 is already ignored by both.
-- A PIT button (`$PIT`) and a pit panel: time since `$STS:PIT`, check result, `$START` enabled per section 9.
+- A PIT button (`$PIT`) and a pit panel: marks the pit start and shows a running timer since `$STS:PIT` (the judges time the pit; the UI only informs), the check result, and a `$START` button that is never disabled by time.
+- A "STUCK – HELP" notification banner on `STUCK_HELP,state=on`, cleared on `state=off`.
 
 ### 7.4 Backward compatibility
 
@@ -330,12 +341,13 @@ Race builds have no `$EV` (`race.conf:11`) [VERIFIED], so CSV `sst`/`mode` and t
 | **SNS_STOP_RESTART** | 5 × C7 | 1.0 s | Entering STOPPED_RESTARTING | once |
 | **SNS_RESTARTING** tick | 1 × C7 30 ms | 0.03 s | While STOPPED_RESTARTING or the pit check runs | every 2 s |
 | **SNS_RESTORED** | 1 × C7 300 ms | 0.3 s | REDUCED → FULL (6/6 again) | — |
-| **SNS_FAILED** | 1 × E4 330 Hz 800 ms | 0.8 s | FAILED_STOP; pit check: move not allowed; pit advised (9.3) | every 10 s until `$START`/`$PIT`/`$STOP` |
+| **SNS_FAILED** | 1 × E4 330 Hz 800 ms | 0.8 s | FAILED_STOP; pit check: move not allowed | every 10 s until `$START`/`$PIT`/`$STOP` |
 | **PIT_ENTER** | G6-E6-C6 (falling) | 0.26 s | PIT entered | — |
 | **PIT_DEGRADED** | CAL_DONE + 3 × C7 | 0.95 s | Pit check passed with < 6 sensors (move allowed) | — |
-| **PIT_TIME_UP** | 2 × C7 300 ms, 200 ms apart | 0.8 s | 60 s since PIT entry | — |
+| **PIT_TIME_UP** | 2 × C7 300 ms, 200 ms apart | 0.8 s | 60 s since PIT entry; informational only, gates nothing | — |
+| **STUCK_HELP** | E7 2637 Hz / C7 2093 Hz alternating, 4 × 150 ms, no gaps (two-tone warble) | 0.6 s | "Stuck, help" condition (9.3); the car keeps escaping | every 5 s while the condition holds |
 
-Existing callers [VERIFIED]: `main.c:158` BOOT_READY, `wifi_cmd.c:788` `$BEEP`, `control.c:1206` RUN_START, `control.c:1275` STOP, `control.c:730` CAL_DONE/ERROR (manual recovery), `display.c:348` ERROR, `tests.c:733` CAL_DONE. `$BEEP:<f>,<ms>` stays free-form (bench use). None of them uses same-pitch counted beeps, so the new counts do not collide.
+Existing callers [VERIFIED]: `main.c:158` BOOT_READY, `wifi_cmd.c:788` `$BEEP`, `control.c:1206` RUN_START, `control.c:1275` STOP, `control.c:730` CAL_DONE/ERROR (manual recovery), `display.c:348` ERROR, `tests.c:733` CAL_DONE. `$BEEP:<f>,<ms>` stays free-form (bench use). None of them uses same-pitch counted beeps, so the new counts do not collide. STUCK_HELP is the only alternating two-pitch pattern: it is neither a count, an arpeggio, a falling motif nor a single long tone.
 
 **Implementation rules (no blocking of control):**
 
@@ -344,44 +356,52 @@ Existing callers [VERIFIED]: `main.c:158` BOOT_READY, `wifi_cmd.c:788` `$BEEP`, 
 - **Priority:** SNS_STOP_RESTART, SNS_FAILED, PIT_ENTER and STOP purge the queued (not the playing) entries first, so the current state is heard at once. The tick is dropped if anything is queued.
 - The buzzer thread (priority 12) busy-waits the tone (`buzzer.c:54-60`) [VERIFIED]: higher threads preempt it, so pitch may warble under load, but durations and counts hold [ASSUMED, H11]. Audibility over the motor is [UNKNOWN] (H11).
 
-## 9. Pit stop procedure (proposal, not decided)
+## 9. Pit stop procedure (partly decided: D7–D10)
 
-Rules from `Umbreon_roborace/docs/regulations-notes.md` (sibling repository; the PDF is not available locally): unlimited pit stops; each is a 1-minute mandatory pause during which the program may be updated; re-enter within 1 m of the start line with no robots within 3 m; touching the same 1 m track section ≥ 3 times per lap → forced pit; 10 s tangled with another robot → all tangled robots pit; elimination race 5 min, final 10 min. **Check in the regulations [UNKNOWN]:** when the 1-minute pause starts and who times it; how the re-entry start is given (remote command or touching the robot); whether a reflash must fit inside the pause; what counts as a "touch"; whether the car must face the race direction at re-entry.
+Rules from `Umbreon_roborace/docs/regulations-notes.md` (sibling repository), the accepted source (D10): unlimited pit stops; each is a 1-minute mandatory pause during which the program may be updated; re-enter within 1 m of the start line with no robots within 3 m; touching the same 1 m track section ≥ 3 times per lap → forced pit; 10 s tangled with another robot → all tangled robots pit; elimination race 5 min, final 10 min. The judges time the pause (D8). **The notes are silent [UNKNOWN]:** how the re-entry start is given (remote command or touching the robot); what counts as a "touch"; whether the car must face the race direction at re-entry.
 
 ### 9.1 How the car learns it is in a pit stop
 
 | Option | Mechanism | For | Against | Verdict |
 |---|---|---|---|---|
-| A `$PIT` | Web UI PIT button | Explicit, no false positives, simple | Needs the WiFi link; one more operator action | **Primary** |
-| B Encoder long hold | Today = STOP while running (`display.c:560-564`) | Physical, works without WiFi; the hand is on the car anyway | Changes a known gesture | **Yes:** in RUN/STOPPED/FAILED the hold enters PIT (PIT includes the stop) |
-| C Pick-up detection | IMU accel: \|a\| outside 1 g ± 0.3 g or tilt > 30° for > 200 ms, plus wheels spinning free | Automatic; protects hands from a driven wheel | Accel not read in `imu_update()` today (2.3); bumps and wall hits give false positives; extra I2C reads per tick | **Later, safety only:** lifted in RUN → neutral + PIT [ASSUMED thresholds, H13] |
+| A `$PIT` | Web UI PIT button | Explicit, no false positives, simple | Needs the WiFi link; one more operator action | **Decided** (manual entry) |
+| B Encoder long hold | Today = STOP while running (`display.c:560-564`) | Physical, works without WiFi; the hand is on the car anyway | Changes a known gesture | **Proposed** (also a human action): in RUN/STOPPED/FAILED the hold enters PIT |
+| C Pick-up detection | IMU accel: \|a\| outside 1 g ± 0.3 g or tilt > 30° for > 200 ms, plus wheels spinning free | Automatic; protects hands from a driven wheel | Accel not read in `imu_update()` today (2.3); bumps and wall hits give false positives; extra I2C reads per tick | **Later, safety only:** lifted in RUN → neutral (a stop, not a pit: the car never enters PIT by itself, D9) [ASSUMED thresholds, H13] |
 | D Dedicated button | New GPIO | Clear | Hardware change | No |
 
 ### 9.2 Procedure [ASSUMED timings]
 
-1. **Enter** (any state, by A/B, later C): ESC and servo neutral in the same tick, maneuver aborted, background restarts cancelled; `$STS:PIT`, `$EV PIT,state=enter,src=..`, buzzer PIT_ENTER; the pit timer starts.
+1. **Enter** (any state, by a human: A, or B if approved): ESC and servo neutral in the same tick, maneuver aborted, background restarts cancelled; `$STS:PIT`, `$EV PIT,state=enter,src=..`, buzzer PIT_ENTER; the pit timer starts.
 2. **Motors locked** for the whole pit: `$DRV`, `$ESC`, `$SRV`, `$MON` refused (`$NAK:pit`).
 3. **Sensor check** (automatic, ≈ 2–3 s [estimate from the measured 1.74–1.80 s]): full array restart with full calibration (5.2), 0x29 probe, bus check; fail/flap counters and back-offs cleared; statuses go `B` → `W`. Tick every 2 s while it runs.
 4. **IMU:** wait until still (\|yaw rate\| < 1.5 °/s for 1 s), then gyro re-bias (`imu_calibrate()`, ≈ 1 s) on a worker thread, never on control (watchdog 500 ms). Not still within 45 s → keep the old bias and flag it. Heading and `turns` are zeroed at the start anyway (generation reset, `control.c:1025-1037`).
 5. **Result:** 6/6 + IMU OK → PIT_READY (CAL_DONE); move allowed with < 6 → PIT_DEGRADED; move not allowed → SNS_FAILED. Shown in the web UI pit panel. `$PIT` again re-runs the check.
 6. **Service window:** `$SET`/`$LOAD` allowed in PIT (ADR-002 #2 forbids changes only in RUN/countdown; the lock itself is UMB-14); `$SAVE` only after the check finished (flash erase stalls XIP). Reflash allowed: after reboot the boot sequence runs the same checks and plays BOOT_READY.
-7. **Time:** 60 s after entry → PIT_TIME_UP. `$START` before 60 s → `$NAK:pit_time` (owner question 2).
-8. **Re-entry:** the team places the car within 1 m of the start line facing the race direction; the operator sends `$START` when the marshal allows. The firmware cannot check "no robot within 3 m" (rear blind, range ≈ 1.2–2 m). The existing 5 s countdown runs, then RUN starts in FULL or REDUCED per the check, with fresh run context. **No automatic start.**
+7. **Time:** no firmware gate (D8). The judges time the pit; the web UI shows the elapsed time since `$PIT`; PIT_TIME_UP at 60 s is only a cue.
+8. **Re-entry:** the team places the car within 1 m of the start line facing the race direction; the operator sends `$START` when the marshal allows. The firmware cannot check "no robot within 3 m" (rear blind, range ≈ 1.2–2 m). The existing 5 s countdown runs, then RUN starts in FULL or REDUCED per the check, with fresh run context. `$START` is accepted whenever move is allowed (4.4), also with < 6 sensors (D7); it is refused only if the critical set fails, as today. **No automatic start.**
 
 **Kept across a pit:** settings, black box, restart statistics, boot UID/SPAD records. **Reset:** maneuver, stuck/stall counters, section counters (9.3), heading, turns, degraded mode, back-offs. Laps are counted by the timing system, not by the firmware (2.3).
 
-### 9.3 Forced-pit rule and stuck recovery
+### 9.3 Forced-pit rule and "stuck, help" report (D9)
 
-Three touches of the same 1 m section per lap force a pit; 10 s tangled forces one too. Today each stuck trigger reverses and retries with no memory of place.
+Three touches of the same 1 m section per lap force a pit; 10 s tangled forces one too. The car never stops to wait for a pit: it keeps running its normal stuck recovery (short reverse, nose to the free side, ADR-002 #4; long reverse / burst per `WDM`) unchanged, and only **reports** when it probably needs a human.
 
-- **Section counter [ASSUMED proxy]:** net tach odometry since the previous stuck/stall trigger (pulses × wheel circumference / holes, signed by the commanded direction: the single Hall channel has no direction). Less than 1.0 m = same section.
-- Escape 1 in a section: as today (short reverse, nose to the free side, ADR-002 #4). Escape 2: long reverse for more room, then the next 1 m at DSP2.
-- A 3rd trigger in the same section probably means a 3rd touch: the car keeps escaping only while the total stuck time stays < 8 s (margin to the 10 s tangle rule), then stops and signals "pit advised" (`PIT,state=advised`, SNS_FAILED tone) so the team pulls it at once (owner question 3).
-- Wall contact is inferred from CFD/stall triggers; there is no bumper sensor [ASSUMED adequate].
+**"Stuck, help" condition [ASSUMED parameters, H15]** — on when either holds during RUN:
 
-## 10. Proposed settings (do not edit `shared/settings_params.def` until approved)
+| Rule | Parameter (proposed) | Why |
+|---|---|---|
+| H-a: repeated triggers in one place | ≥ 3 stuck/stall triggers with < 1.0 m net odometry between the first and the latest (`HELP_TRIG` 3, `HELP_SECT_M` 1.0) | Matches the "3 touches per 1 m section" rule |
+| H-b: recovery not making progress | Stuck recovery (maneuver active or stuck/stall counter > 0) for a cumulative ≥ 6 s with < 0.5 m net forward progress (`HELP_SECS` 6, `HELP_PROG_M` 0.5) | Leaves the team ≈ 4 s before the 10 s tangle rule |
 
-New group "ToF safety" (OLED menu and web table generated by `tools/gen_settings.py`):
+- Net odometry: tach pulses × wheel circumference / holes, signed by the commanded direction (the single Hall channel has no direction) [ASSUMED proxy]. Wall contact is inferred from CFD/stall triggers; there is no bumper sensor.
+- **Off** when the car has made ≥ 1.0 m net forward progress since the last trigger, or on `$STOP`/`$PIT`/end of run.
+- **Signals:** buzzer STUCK_HELP every 5 s while on (section 8); `$EV:<ms>,STUCK_HELP,state=on,trig=<n>,secs=<s>` on entry and `state=off` on exit. Unlike other `$EV` codes, STUCK_HELP is sent in race builds too (like `BOOT`), at most once per 5 s, because the web UI needs it during a race. CSV `mode` is unchanged; the black box gets no new bit (flags are full).
+- The team decides: `$PIT` and pick the car up, or let it continue.
+- Constants are compile-time until H15 data exists.
+
+## 10. New settings (decision D11)
+
+Accepted (D11): settings, not code constants. Each gets a default and range in `settings_params.def`, NVS persistence, `$SET` at runtime outside a race or in the pit (ADR-002 #2), and a row in the generated web UI table. The file itself is edited in the implementation task, not in this design. New group "ToF safety" (OLED menu and web table generated by `tools/gen_settings.py`):
 
 | Key | Field | Type | Range | Default | Step | Meaning |
 |---|---|---|---|---|---|---|
@@ -392,7 +412,7 @@ New group "ToF safety" (OLED menu and web table generated by `tools/gen_settings
 
 - Keys are free: the current list has no `DSP*` or `TRM` [VERIFIED].
 - Cross-field rule DSP1 ≥ DSP2 ≥ DSP3, next to the existing ones (`settings_validation.c:120`) [VERIFIED place].
-- For settings: tunable after the floor tests and in the pit without a reflash. Against: four more knobs. The 20 % lower bound prevents a "0 = never move" setting that would look like a fault.
+- Why settings: tunable after the floor tests and in the pit without a reflash. Cost: four more knobs. The 20 % lower bound prevents a "0 = never move" setting that would look like a fault.
 - Persistence: new fields → `SETTINGS_VERSION` 14 → 15 with a migration that fills the defaults (pattern at `settings.c:31-35`) [VERIFIED].
 - Compile-time, not settings: freshness 100 ms, verify 5 samples, back-off ladder, 10 s / 3-round limits, pit timings.
 
@@ -416,6 +436,7 @@ Levels: **Host** = `make test-host` with fakes (`tests/fakes/`). **SIL** = [[des
 | H12 | Fast restart is safe | Experiment 5.5 | Criteria in 5.5 |
 | H13 | The pit procedure fits the minute | Bench + floor drills with the owner: run, `$PIT`/encoder hold, lift, put down, wait, place at the start, `$START`; 5 drills. Later: pick-up detector over 10 floor runs with wall hits | Check ≤ 5 s after the car is still; drill ≤ 60 s; heading 0 and turns 0 at start; 0 pick-up false positives |
 | H14 | Telemetry encoding | Host: CSV/`$SNS` formatter; JS tests (`esp8266/test/web_ui/`): INACTIVE tiles, map and anti-collision skip non-W, old-format input | All pass; the old UI does not break on the new CSV |
+| H15 | "Stuck, help" fires when needed and not otherwise | SIL M4 dead-end and narrow-corridor scenarios (new oracle `help_reported`); floor with the owner: 3 pushes into a wall corner, plus 10 normal runs with routine stuck escapes | On within 1 s of H-a or H-b in 5/5; 0 false reports in the normal runs; recovery behaviour identical with and without the report |
 
 SIL needs two fault kinds that are not in the virtual-robot list (its §7.1): `tof_readdr_29` (silent reset to 0x29) and `tof_flap`; and three oracles: `cap_respected`, `buzzer_pattern`, `pit_cycle`. Until M3/M4 exist, H9 runs at host level only and the caps stay [estimate]. `$FI:TOF` never puts a device at 0x29 (`sensors.c:206, 538`), so H8 needs the fakes or a physical brown-out.
 
@@ -426,18 +447,16 @@ SIL needs two fault kinds that are not in the virtual-robot list (its §7.1): `t
 - **Low caps may be uncontrollable** (PID limit cycle near 0.15 m/s); H2 decides DSP3.
 - **Concurrent ST API use on two devices** is assumed safe per transfer (H5).
 - **Brown-outs of several sensors** point to the power rail (Q1 in [[Open questions]]); log `SNS_COLL`.
-- **Pit-time and re-entry rules come from notes**, not the PDF (section 9).
+- **Re-entry start method and "touch" definition** are not in the notes (section 9, [UNKNOWN]).
 - **ESP/RP2350 version skew** during the telemetry change (7.4).
 - Hard-coded `WALL_FOLLOW_BIAS` 800 (`control.c:338`) ignores RCW [VERIFIED]; out of scope.
 
 ## 13. Open questions for the owner
 
-1. **Start with a known-dead sensor:** after a pit check with < 6 sensors, allow `$START` into REDUCED (proposed: yes, if move allowed) or require 6/6?
-2. **60 s pit minimum:** enforce it in firmware (`$NAK:pit_time` before 60 s since `$PIT`) or only show and beep?
-3. **Third stuck trigger in one section:** stop and call for a pit, or keep escaping up to 8 s (proposed)?
-4. **Settings:** approve `DSP1`–`DSP3` (75/50/40) and `TRM` (0) as settings, or keep them compile-time?
-5. **Regulations PDF:** needed for the pit-start method and the timing items marked [UNKNOWN] in section 9.
+Answered on 2026-12-12 (second round): start with < 6 sensors (D7), no pit-time gate (D8), stuck reporting only (D9), notes as the rules source (D10), caps and restart mode as settings (D11).
+
+1. **Proposal to review:** encoder long hold as a second manual pit entry (9.1 B); the "stuck, help" parameters (9.3).
 
 Still open from v1 and not covered by the decisions: the resume parameters (5 samples, 300 ms, 10 s, 3 rounds, heading kept) and the detection thresholds. Both are now hypotheses H3, H4 and H7.
 
-Next design step: `interface-designer` for the sensor frame/status API, the CSV/`$SNS`/`$EV`/`$STS:PIT` additions, `$PIT` and `$SNSRST`. Then `writing-plans`. Tasks covered: UMB-5, UMB-6, UMB-16. UMB-14 (race settings lock) is a prerequisite for 9.2 step 6.
+Next design step: `interface-designer` for the sensor frame/status API, the CSV/`$SNS`/`$EV`/`$STS:PIT`/`STUCK_HELP` additions, `$PIT` and `$SNSRST`. Then `writing-plans`. Tasks covered: UMB-5, UMB-6, UMB-16. UMB-14 (race settings lock) is a prerequisite for 9.2 step 6.
