@@ -19,8 +19,9 @@ Vault home page. Open the `docs/` folder in Obsidian as the vault (not the repo 
   - [[decisions/ADR-002 Safety policy]]
   - [[decisions/ADR-003 Launch tuning defaults]]
   - [[decisions/ADR-004 Stuck ToF I2C bus recovery]]
+  - [[decisions/ADR-005 ToF degraded operation]]
 - Open questions: [[Open questions]]
-- Design: earlier designs in `superpowers/specs/`: [[superpowers/specs/2026-04-29-u8g2-zephyr-oled-design|OLED (u8g2)]], [[superpowers/specs/2026-05-27-wifi-status-dashboard-design|WiFi status dashboard]], [[superpowers/specs/2026-06-03-imu-calibration-menu-design|IMU calibration menu]]. New designs go to `design/`: [[design/2026-12-12 Design — Virtual robot testing]] (draft), [[design/2026-12-12 Design — ToF degraded modes and per-sensor restart]] (draft).
+- Design: earlier designs in `superpowers/specs/`: [[superpowers/specs/2026-04-29-u8g2-zephyr-oled-design|OLED (u8g2)]], [[superpowers/specs/2026-05-27-wifi-status-dashboard-design|WiFi status dashboard]], [[superpowers/specs/2026-06-03-imu-calibration-menu-design|IMU calibration menu]]. New designs go to `design/`: [[design/2026-12-12 Design — Virtual robot testing]] (draft), [[design/2026-12-12 Design — ToF degraded modes and per-sensor restart]] (draft-v2).
 - Plans: earlier plans in `superpowers/plans/`: [[superpowers/plans/2026-05-27-wifi-status-dashboard|WiFi status dashboard]], [[superpowers/plans/2026-06-03-imu-calibration-menu|IMU calibration menu]]. New plans go to `plans/`.
 - Research: — (`research/`)
 
