@@ -210,12 +210,24 @@ test('map: all-sensors toggle plots valid front/45 deg points, still drops inval
   assert.deepStrictEqual(mapFrames(u, [500, 500, 500, 500, 500, 500]), [1, 0, 0, 0, 0, 1]);
 });
 
-test('map: wall point is placed at the measured distance in metres', () => {
+test('map: wall points land at the exact side positions (hard-right -y, hard-left +y)', () => {
+  const near = (p, e) => assert.ok(Math.abs(p[0] - e[0]) < 1e-6 && Math.abs(p[1] - e[1]) < 1e-6,
+    JSON.stringify(p) + ' vs ' + JSON.stringify(e));
   const u = load();
-  mapFrames(u, [1000, 9999, 9999, 9999, 9999, 9999]);
-  const p = u.ctx.wl[0][0], hr = [u.ctx.mx, u.ctx.my];
-  /* hard-right looks 90 deg right of heading 0 (heading ~0): same x, y 1 m lower */
-  assert.ok(Math.abs(Math.hypot(p[0] - (hr[0] + 0.253), p[1] - (hr[1] - 0.12)) - 1) < 0.01, JSON.stringify(p));
+  mapFrames(u, [1000, 9999, 9999, 9999, 9999, 1000]);
+  const x = u.ctx.mx, y = u.ctx.my;
+  assert.strictEqual(u.ctx.mh, 0);
+  near(u.ctx.wl[0][0], [x + 0.253, y - 0.12 - 1.0]);
+  near(u.ctx.wl[5][0], [x + 0.253, y + 0.12 + 1.0]);
+});
+
+test('map: 4-sensor layout plots only its two outer 45 deg sensors by default', () => {
+  const u = load();
+  const f = (t, s) => u.rx([t, ...s, 0, 0.5, 0.5, 0, 0].join(','));
+  f(1000, [9999, 9999, 9999, 9999]);
+  f(1040, [500, 500, 500, 500]);
+  assert.strictEqual(u.ctx.sn, 4);
+  assert.deepStrictEqual(Array.from(u.ctx.wl, a => a.length), [1, 0, 0, 1]);
 });
 
 test('map: "All sensors" choice is persisted in localStorage', () => {
