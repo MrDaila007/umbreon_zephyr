@@ -350,7 +350,7 @@ Anti-goals: re-implementing firmware logic in Python (the old `sim.py` trap); tu
 
 ## 11. Open questions for the owner
 
-1. **5 of 6 ToF.** ADR-002 #1 says the car may run on 5 sensors with auto-resume. The code stops and keeps retrying with one dead sensor (`sensors.c:686-689, 800`). Which behaviour is the `tof_dead` oracle: the ADR (then the firmware needs a task) or the code (then the ADR needs an update)?
+1. **5 of 6 ToF.** ADR-002 #1 says the car may run on 5 sensors with auto-resume. The code stops and keeps retrying with one dead sensor (`sensors.c:686-689, 800`). Which behaviour is the `tof_dead` oracle: the ADR (then the firmware needs a task) or the code (then the ADR needs an update)? Proposed answer with per-case verdicts, speed caps and resume rules: [[design/2026-12-12 Design — ToF degraded modes and per-sensor restart]].
 2. **HIL hardware.** A spare bare Pico 2 (needs pull-ups on GP2/GP3, jumper GP20 → GP13, a USB-UART on UART1, the Debug Probe on SWD + UART0) or the car's own board with the motor battery unplugged? This sets the wiring and the interlocks.
 3. **Track.** Is there a drawing or photo of the competition track: corridor width, wall height and material, corner radii, obstacles? Without it the scenario library uses generic tracks.
 4. **Race control period.** Race with `LMS` 40 (code default) or 80 (car NVS today)? Sets the default scenario matrix and the HIL timing budget.
