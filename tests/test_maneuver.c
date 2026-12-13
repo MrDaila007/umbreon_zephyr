@@ -577,7 +577,7 @@ static void reverse_steer_cases(void)
 		fake_now_ms = mnv_deadline;
 		maneuver_tick(&config);
 		assert(mnv == MNV_BURST_FORWARD);
-		assert(steer_out == cw ? -1000 : 1000);
+		assert(steer_out == (cw ? -1000 : 1000));
 	}
 }
 static void maneuver_exit_cases(void)
