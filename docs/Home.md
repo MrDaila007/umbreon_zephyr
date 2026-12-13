@@ -34,6 +34,7 @@ Vault home page. Open the `docs/` folder in Obsidian as the vault (not the repo 
 - Physical test results and simulation parameters: [[robot/Physical tests]]
 - Raw bench and floor data: `data/bench/` (outside the vault, plain path; file list in `data/bench/README.md`)
 - Bench fault tests: [[bench-fault-tests]]
+- Test log (every test with FW, build, setup, data): [[testing/Test log]]; ToF I2C1 stall trend: [[testing/i2c1 stall rate]]
 - Zephyr porting notes: [[porting-notes]]
 - Self-hosted CI: [[self-hosted-ci]]
 - Backlog notes: [[TODO]]
@@ -43,6 +44,7 @@ Repo-level references outside the vault (plain paths, not wikilinks): `README.md
 ## Rules
 
 - Every work step is an entry in `journal/YYYY-MM-DD.md` (template: [[templates/Journal]]).
+- Every hardware test is a row in [[testing/Test log]] (template: [[templates/Test entry]]).
 - Every decision that changes what is built is its own ADR in `decisions/`.
 - Analysis of external projects and papers goes to `research/`.
 - Links only as `[[wikilinks]]`, so the Obsidian graph and graphify work.
