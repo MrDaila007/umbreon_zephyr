@@ -345,7 +345,7 @@ Race builds have no `$EV` (`race.conf:11`) [VERIFIED], so CSV `sst`/`mode` and t
 | **PIT_ENTER** | G6-E6-C6 (falling) | 0.26 s | PIT entered | — |
 | **PIT_DEGRADED** | CAL_DONE + 3 × C7 | 0.95 s | Pit check passed with < 6 sensors (move allowed) | — |
 | **PIT_TIME_UP** | 2 × C7 300 ms, 200 ms apart | 0.8 s | 60 s since PIT entry; informational only, gates nothing | — |
-| **STUCK_HELP** | E7 2637 Hz / C7 2093 Hz alternating, 4 × 150 ms, no gaps (two-tone warble) | 0.6 s | "Stuck, help" condition (9.3); the car keeps escaping | every 5 s while the condition holds |
+| **STUCK_HELP** | E7 2637 Hz / C7 2093 Hz alternating, 4 × 150 ms, no gaps (two-tone warble) | 0.6 s | "Stuck, help" condition (9.3); the car keeps escaping | once on entry; repeated every 5 s only while the condition persists; silent after `state=off` (owner 2026-12-13) |
 
 Existing callers [VERIFIED]: `main.c:158` BOOT_READY, `wifi_cmd.c:788` `$BEEP`, `control.c:1206` RUN_START, `control.c:1275` STOP, `control.c:730` CAL_DONE/ERROR (manual recovery), `display.c:348` ERROR, `tests.c:733` CAL_DONE. `$BEEP:<f>,<ms>` stays free-form (bench use). None of them uses same-pitch counted beeps, so the new counts do not collide. STUCK_HELP is the only alternating two-pitch pattern: it is neither a count, an arpeggio, a falling motif nor a single long tone.
 
