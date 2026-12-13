@@ -137,7 +137,7 @@ make build-usb-pico2w       # USB CDC-ACM console (Pico 2W)
 
 Every build carries a channel: `dev` (default) or `stable`, shown as
 `2.0.25 (d6f1af8) dev`, `2.0.19 (e1b8c36) stable` or `... dev+dirty` in the
-boot line, `$BOOT`, `$GET` (`FWV`, `CH`, `DIRTY`) and the OLED Info screen.
+boot line, `$BOOT`, `$GET` (`FWV`) and the OLED Info screen.
 
 ```bash
 make build-stable           # Pico 2 race build, channel stable -> ./build

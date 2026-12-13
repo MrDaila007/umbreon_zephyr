@@ -39,6 +39,7 @@ WIFI_LOG_DIR ?= /tmp
 SIM_PATH     ?= /home/$(USER)/Documents/roborace/simulation/sim.py
 VERSION_FILE ?= src/version.h
 PART         ?= patch
+FW_CHANNEL_ARG ?= -DFW_CHANNEL=dev
 
 .PHONY: build-stable build-stable-pico2w check-stable setup install-hooks build build-race build-bench build-usb build-hil \
 	build-pico2w build-bench-pico2w build-usb-pico2w build-hil-pico2w flash-pico2w \
@@ -97,17 +98,17 @@ build-race:
 build-bench:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \
 	cd $(ZEPHYR_DIR) && \
-	west build -b $(BOARD) -d $(BENCH_BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=OFF $(SENSOR_POLL_ARG)
+	west build -b $(BOARD) -d $(BENCH_BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=OFF $(SENSOR_POLL_ARG) $(FW_CHANNEL_ARG)
 
 build-usb:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \
 	cd $(ZEPHYR_DIR) && \
-	west build -b $(BOARD) -d $(BENCH_BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=OFF $(SENSOR_POLL_ARG) -DUSB_CONSOLE=ON
+	west build -b $(BOARD) -d $(BENCH_BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=OFF $(SENSOR_POLL_ARG) -DUSB_CONSOLE=ON $(FW_CHANNEL_ARG)
 
 build-hil:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \
 	cd $(ZEPHYR_DIR) && \
-	west build -b $(BOARD) -d $(BUILD_DIR) --pristine always $(SRC_DIR) -- -DHIL_NO_SENSORS=ON $(SENSOR_POLL_ARG)
+	west build -b $(BOARD) -d $(BUILD_DIR) --pristine always $(SRC_DIR) -- -DHIL_NO_SENSORS=ON $(SENSOR_POLL_ARG) $(FW_CHANNEL_ARG)
 
 # Same firmware on Raspberry Pi Pico 2W. Separate directories so a Pico 2
 # image in ./build is not replaced. Onboard CYW43439 stays off.

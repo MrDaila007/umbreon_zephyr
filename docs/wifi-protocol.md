@@ -444,7 +444,7 @@ with the control thread and is fed only by it.
 current Git commit detected during the firmware build, for example
 `2.0.25 (d6f1af8) dev`, `2.0.19 (e1b8c36) stable` or `2.0.25 (d6f1af8) dev+dirty`.
 The last word is the channel; `+dirty` means the firmware was built from a
-dirty worktree (also reported as `$GET` key `DIRTY=1`). The channel is `dev`
+dirty worktree. The channel is `dev`
 unless built with `make build-stable` (see README "Stable channel"). `SUBJ` is the last commit subject. Run `make install-hooks`
 once to enable automatic patch bumps before each commit, or use
 `make version-patch`, `make version-minor`, `make version-major`, and
@@ -536,9 +536,8 @@ ESP8266 web UI. "Range" is inclusive and enforced by `$SET`; `0/1` entries are
 switches.
 
 Read-only keys appended on `$GET` (not writable via `$SET`): `IMU`, `DBG`, `SNS`,
-`SMX`, `FWV`, `CH` (firmware channel, `dev` or `stable`), `DIRTY` (`1` when the
-firmware was built from a dirty worktree). Unknown keys are ignored by the web
-UI parser; it shows `CH` and `DIRTY` in the Info group.
+`SMX`, `FWV`. The channel and dirty flag are the last word of `FWV`
+(`dev`, `stable`, `dev+dirty`); there are no separate keys (`$CFG` line budget).
 
 Float keys are printed with `%.6g` (up to 6 significant digits, no trailing
 zeros, e.g. `KP=30`, `SPD1=0.48`), so a `$GET` → `$SET` round trip (web UI

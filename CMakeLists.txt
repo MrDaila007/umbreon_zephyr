@@ -30,6 +30,9 @@ find_package(Git QUIET)
 set(FW_GIT_HASH "unknown")
 set(FW_COMMIT_SUBJECT "unknown")
 set(FW_DIRTY 0)
+if(NOT Git_FOUND)
+  set(FW_DIRTY unknown)
+endif()
 if(Git_FOUND)
   execute_process(
     COMMAND ${GIT_EXECUTABLE} rev-parse --short=7 HEAD
@@ -50,9 +53,12 @@ if(Git_FOUND)
     COMMAND ${GIT_EXECUTABLE} status --porcelain
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     OUTPUT_VARIABLE FW_GIT_STATUS
+    RESULT_VARIABLE FW_GIT_STATUS_RC
     ERROR_QUIET
   )
-  if(NOT "${FW_GIT_STATUS}" STREQUAL "")
+  if(NOT FW_GIT_STATUS_RC EQUAL 0)
+    set(FW_DIRTY unknown)
+  elseif(NOT "${FW_GIT_STATUS}" STREQUAL "")
     set(FW_DIRTY 1)
   endif()
 endif()
@@ -63,11 +69,16 @@ set(FW_CHANNEL "dev" CACHE STRING "Firmware channel: dev or stable")
 if(NOT FW_CHANNEL STREQUAL "dev" AND NOT FW_CHANNEL STREQUAL "stable")
   message(FATAL_ERROR "FW_CHANNEL must be dev or stable (got '${FW_CHANNEL}')")
 endif()
-if(FW_CHANNEL STREQUAL "stable" AND FW_DIRTY)
-  message(FATAL_ERROR "FW_CHANNEL=stable requires a clean working tree")
+if(FW_CHANNEL STREQUAL "stable" AND NOT FW_DIRTY STREQUAL "0")
+  message(FATAL_ERROR "FW_CHANNEL=stable requires a verified clean working tree (dirty=${FW_DIRTY})")
+endif()
+if(FW_CHANNEL STREQUAL "stable" AND (NOT FW_GIT_HASH MATCHES "^[0-9a-f]+$"))
+  message(FATAL_ERROR "FW_CHANNEL=stable requires a known git commit")
 endif()
 set(FW_CHANNEL_LABEL "${FW_CHANNEL}")
-if(FW_DIRTY)
+if(FW_DIRTY STREQUAL "unknown")
+  string(APPEND FW_CHANNEL_LABEL "+nogit")
+elseif(FW_DIRTY)
   string(APPEND FW_CHANNEL_LABEL "+dirty")
 endif()
 

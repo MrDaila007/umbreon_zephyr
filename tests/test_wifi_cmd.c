@@ -499,13 +499,9 @@ static void cfg_float_round_trip(void)
 	CHECK("$GET -> $CFG", cfg != NULL, "tx='%s'", fake_uart.tx);
 	if (!cfg)
 		return;
-	/* ESP8266 bridge forwards UART lines up to 511 bytes: keep a margin.
-	 * The host build has FW "(nogit) dev"; a real one is at most 8 bytes
-	 * longer (7-char hash, "+dirty"), so 496 here stays below 511. */
+	/* ESP8266 bridge forwards UART lines up to 511 bytes: keep a margin. */
 	size_t cfg_len = strcspn(cfg, "\n") + 1;
-	CHECK("$CFG fits the 511-byte ESP line", cfg_len <= 496, "len=%zu", cfg_len);
-	CHECK("$CFG carries channel and dirty flag",
-	      strstr(cfg, ",CH=dev,DIRTY=0\n") != NULL, "tx='%s'", cfg);
+	CHECK("$CFG fits the 511-byte ESP line", cfg_len <= 480, "len=%zu", cfg_len);
 	static const char *const keys[] = {"KP", "KI", "KD", "WDM", "SPD1", "SPD2", "SLW",
 					   "KOP", "COE1", "COE2", "WDD", "WST", "LFS", "BFS",
 					   "BML", "BLV"};

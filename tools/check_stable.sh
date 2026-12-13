@@ -29,7 +29,8 @@ head=$(git -C "$repo" rev-parse HEAD)
 tagged=$(git -C "$repo" rev-parse "refs/tags/$tag^{commit}")
 [ "$head" = "$tagged" ] ||
 	fail "HEAD ($(echo "$head" | cut -c1-7)) is not at $tag ($(echo "$tagged" | cut -c1-7))"
-git -C "$repo" for-each-ref --format='%(contents)' "refs/tags/$tag" | grep -q 'STABLE' ||
-	fail "tag $tag message does not contain STABLE"
+first=$(git -C "$repo" for-each-ref --format='%(contents:subject)' "refs/tags/$tag")
+printf '%s\n' "$first" | grep -Eq "^FW $(printf '%s' "$ver" | sed 's/\./\\./g'): STABLE( |\$|\()" ||
+	fail "first line of tag $tag must be 'FW $ver: STABLE ...' (got: $first)"
 
 echo "build-stable OK: $tag @ $(echo "$head" | cut -c1-7)"

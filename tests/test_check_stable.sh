@@ -24,6 +24,13 @@ expect "annotated without STABLE" 1
 g tag -d fw/1.2.3
 g tag -a fw/1.2.3 -m "FW 1.2.3: STABLE verified"
 expect "stable tag at HEAD" 0
+for m in "FW 1.2.3: NOT STABLE, do not flash" "FW 1.2.3: UNSTABLE" "FW 1.2.3: stable" "FW 1.2.3: beta
+STABLE on later line" "FW 9.9.9: STABLE"; do
+	g tag -d fw/1.2.3; g tag -a fw/1.2.3 -m "$m"
+	expect "reject: $(echo "$m" | head -1)" 1
+done
+g tag -d fw/1.2.3; g tag -a fw/1.2.3 -m "FW 1.2.3: STABLE (owner approved). notes"
+expect "stable with parenthesis" 0
 echo x > "$tmp/untracked"
 expect "dirty tree" 1
 rm_f=$tmp/untracked; gio trash -- "$rm_f"

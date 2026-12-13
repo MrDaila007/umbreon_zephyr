@@ -21,7 +21,7 @@ void screen_boot_draw(const char *status)
 	u8g2_DrawXBMP(&u8g2, lx, ly, UMBREON_LOGO_W, UMBREON_LOGO_H, umbreon_logo_bits);
 
 	char ver[32];
-	snprintf(ver, sizeof(ver), "v%s", FW_VERSION_FULL);
+	snprintf(ver, sizeof(ver), "v%s %s", FW_VERSION, FW_CHANNEL_LABEL);
 	u8g2_SetFont(&u8g2, u8g2_font_5x7_tr);
 	int vw = u8g2_GetStrWidth(&u8g2, ver);
 	int ver_y = ly + UMBREON_LOGO_H + 6;
