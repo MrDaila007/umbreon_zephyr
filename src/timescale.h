@@ -59,14 +59,18 @@ static inline float ts_accum_scale(int loop_ms)
 	return (float)ts_safe_loop_ms(loop_ms) / TS_REF_LOOP_MS;
 }
 
-/* EMA alpha for an arbitrary step dt_s that matches `alpha_at_ref` per
- * TS_REF_LOOP_MS (1 - (1-a)^(dt/ref)). Out-of-range dt returns alpha_at_ref. */
-static inline float ts_ema_alpha(float alpha_at_ref, float dt_s)
+/* EMA alpha for a filter stepped once per control tick of loop_ms, matching
+ * `alpha_at_ref` per TS_REF_LOOP_MS: 1 - (1-a)^(loop_ms/ref). Uses the
+ * nominal period (not a jittery measured dt) and is exactly alpha_at_ref at
+ * the reference period. Always within (0, 1]. */
+static inline float ts_ema_alpha(float alpha_at_ref, int loop_ms)
 {
-	if (!(dt_s > 0.0f) || dt_s > 1.0f) {
+	int lms = ts_safe_loop_ms(loop_ms);
+
+	if (lms == TS_REF_LOOP_MS) {
 		return alpha_at_ref;
 	}
-	return 1.0f - powf(1.0f - alpha_at_ref, dt_s * 1000.0f / TS_REF_LOOP_MS);
+	return 1.0f - powf(1.0f - alpha_at_ref, (float)lms / TS_REF_LOOP_MS);
 }
 
 /* One-time NVS migration: a threshold stored in ticks (schema < 15) becomes

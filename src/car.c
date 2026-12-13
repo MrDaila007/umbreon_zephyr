@@ -275,7 +275,7 @@ void car_pid_control(void)
 	}
 
 	/* EMA filter (0.7 = responsive, 0.3 = smooth) */
-	float a = ts_ema_alpha(0.7f, dt);
+	float a = ts_ema_alpha(0.7f, c.loop_ms);
 
 	pid_filtered = a * raw_speed + (1.0f - a) * pid_filtered;
 	/* On-path: 1 s window (a 500 ms one zeroes <0.19 m/s again). */

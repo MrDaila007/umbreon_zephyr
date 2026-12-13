@@ -230,6 +230,34 @@ static void tick_to_ms_migration_cases(void)
 	settings_reset();
 	CHECK(settings_load());
 	CHECK(cfg.loop_ms == 80 && cfg.stuck_thresh == 1234 && cfg.stall_thresh == 3000);
+	/* nonzero STK/STL below LMS are leftover tick counts: rejected; 0 allowed */
+	settings_reset();
+	CHECK(!settings_apply("STK=25"));
+	CHECK(!settings_apply("STL=30"));
+	CHECK(settings_apply("STK=0,STL=0"));
+	CHECK(settings_apply("STK=40,STL=40"));
+	CHECK(!settings_apply("LMS=80"));          /* would leave STK/STL < LMS */
+	CHECK(settings_apply("LMS=80,STK=80,STL=2000"));
+	settings_reset();
+	CHECK(settings_validate(&cfg)); /* $RST defaults are valid */
+	/* migrated record with a tiny tick count at a big LMS stays valid */
+	old.loop_ms = 80;
+	old.stuck_thresh = 1;
+	old.stall_thresh = 0;
+	old.version = 14;
+	old.checksum = compute_checksum(&old);
+	store_record(&old, sizeof(old));
+	CHECK(settings_load());
+	CHECK(cfg.stuck_thresh == 80 && cfg.stall_thresh == 0 && settings_validate(&cfg));
+	/* a v15 record that predates the rule is raised to one period on load */
+	settings_reset();
+	CHECK(settings_apply("STK=40"));
+	CHECK(settings_save());
+	((struct nvs_settings *)stored)->loop_ms = 100;
+	((struct nvs_settings *)stored)->checksum =
+		compute_checksum((struct nvs_settings *)stored);
+	CHECK(settings_load());
+	CHECK(cfg.stuck_thresh == 100 && settings_validate(&cfg));
 	/* defaults equal the old default behaviour at LMS 40 */
 	settings_reset();
 	CHECK(cfg.loop_ms == 40 && cfg.stuck_thresh == 320 && cfg.stall_thresh == 2000);

@@ -619,8 +619,8 @@ def write_source_harness(tmpdir, repo_root, screens_dir, funcs):
             .loop_ms = 40, .spd_clear = 1.0f, .spd_blocked = 0.4f,
             .spd_slew = 3.0f, .kick_pct = 10.0f, .kick_ms = 100,
             .corner_kick_us = 25, .coe_clear = 1.0f, .coe_blocked = 0.5f,
-            .wrong_dir_deg = 90.0f, .race_cw = true, .stuck_thresh = 200,
-            .stall_thresh = 100, .reverse_brake_cmd = 1400,
+            .wrong_dir_deg = 90.0f, .race_cw = true, .stuck_thresh = 8000, /* ms (was 200 ticks x 40 ms) */
+            .stall_thresh = 4000, /* ms (was 100 ticks x 40 ms) */ .reverse_brake_cmd = 1400,
             .reverse_drive_cmd = 1350, .reverse_brake_ms = 100,
             .reverse_drive_ms = 300, .long_reverse_brake_ms = 200,
             .long_reverse_drive_ms = 500, .long_forward_speed_cap = 0.5f,

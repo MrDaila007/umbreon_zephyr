@@ -117,6 +117,11 @@ bool settings_validate(const struct car_settings *c)
 		if (!isfinite(v) || v < fields[i].low || v > fields[i].high)
 			return false;
 	}
+	/* UMB-64: STK/STL are ms; a nonzero value below the control period would
+	 * be a leftover tick count (e.g. STK=25), reject it. 0 keeps its meaning. */
+	if ((c->stuck_thresh != 0 && c->stuck_thresh < c->loop_ms) ||
+	    (c->stall_thresh != 0 && c->stall_thresh < c->loop_ms))
+		return false;
 	return c->min_speed <= c->max_speed && c->min_point <= c->neutral_point &&
 	       c->neutral_point <= c->max_point;
 }

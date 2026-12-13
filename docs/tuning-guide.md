@@ -123,7 +123,8 @@ This affects wrong-direction detection (`WDD` threshold).
 
 ## Stuck Recovery
 
-- `STK` (default 320 ms): time the front stays blocked before the escape triggers. Set in ms; it is converted with `ceil(STK / LMS)` ticks, so changing `LMS` does not change the time. `STL` (default 2000 ms, `0` = off) works the same for the stall escape. Before schema v15 both were tick counts (`STK 8`, `STL 50` at LMS 40); NVS values are converted once on load (ms = ticks × stored `LMS`)
+- `STK` (default 320 ms): time the front stays blocked before the escape triggers. Set in ms; it is converted with `ceil(STK / LMS)` ticks, so changing `LMS` does not change the time. `STL` (default 2000 ms, `0` = off) works the same for the stall escape. Before schema v15 both were tick counts (`STK 8`, `STL 50` at LMS 40); NVS values are converted once on load (ms = ticks × stored `LMS`). A nonzero `STK`/`STL` below `LMS` is rejected by `$SET` (`$NAK:invalid_settings`): it is almost certainly a leftover tick count (`STK=25` would be 25 ms). `0` keeps its meaning
+- Filters and decays defined per control tick (PID/tachometer/IMU EMAs, the wrong-direction decay, `WST` accumulation, `$RUN`/CSV dividers, PID hold) are anchored at the car's validated tuning period of **80 ms**: at `LMS 80` they are exactly as before, and `LMS 40` now reproduces the LMS-80 time behaviour (not the old LMS-40 per-tick behaviour)
 - Decrease for faster escape reaction, increase to avoid false triggers
 
 ## Track Learning

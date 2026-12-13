@@ -242,7 +242,7 @@ static void spike_decay_case(void)
 }
 
 /* Sustained chatter (a pulse every 2 ms) from a stopped wheel: held for at
- * most TAHO_PID_HOLD_MS (120 ms) of ticks, then the per-tick count reads high (the
+ * most TAHO_PID_HOLD_MS (240 ms) of ticks, then the per-tick count reads high (the
  * safe direction) and the ESC output drops to neutral instead of climbing. */
 static void chatter_case(void)
 {

@@ -248,6 +248,19 @@ static K_MUTEX_DEFINE(cfg_mutex);
 #define STUCK_THRESH_MAX_MS 10000
 #define STALL_THRESH_MAX_MS 20000
 
+/* Nonzero thresholds are at least one control period (cross-field rule in
+ * settings_validate), so a loaded value can never put cfg in a rejected
+ * state. Runs after the tick -> ms migration (which needs the raw value). */
+static void enforce_min_thresholds(void)
+{
+	if (cfg.stuck_thresh != 0) {
+		cfg.stuck_thresh = MAX(cfg.stuck_thresh, cfg.loop_ms);
+	}
+	if (cfg.stall_thresh != 0) {
+		cfg.stall_thresh = MAX(cfg.stall_thresh, cfg.loop_ms);
+	}
+}
+
 static void migrate_thresholds_ticks_to_ms(void)
 {
 	/* old range was 0..1000 ticks */
@@ -735,6 +748,7 @@ bool settings_load(void)
 		migrate_thresholds_ticks_to_ms();
 		LOG_INF("Settings migrated: STK/STL ticks -> ms");
 	}
+	enforce_min_thresholds();
 	taho_set_glitch_filter_us((uint32_t)cfg.tach_glitch_filter_us);
 	k_mutex_unlock(&cfg_mutex);
 	LOG_INF("Settings loaded from NVS");

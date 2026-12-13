@@ -23,7 +23,7 @@
 LOG_MODULE_REGISTER(imu, LOG_LEVEL_INF);
 
 /* ─── Constants ───────────────────────────────────────────────────────────── */
-#define IMU_EMA_ALPHA  0.3f /* per TS_REF_LOOP_MS */   /* EMA smoothing (low = smooth, high = responsive) */
+#define IMU_EMA_ALPHA  0.3f   /* EMA smoothing per TS_REF_LOOP_MS (low = smooth, high = responsive) */
 #define IMU_DEADZONE   0.4f   /* ignore rates below this (°/s) — kills drift */
 #define CAL_SAMPLES    200
 #define CAL_DELAY_MS   5
@@ -248,17 +248,16 @@ void imu_update(void)
 		raw_rate = 0.0f;
 	}
 
-	int64_t now = k_ticks_to_us_floor64(k_uptime_ticks());
-	float dt = (now - prev_us) / 1e6f;
-	prev_us = now;
-
-	/* EMA low-pass filter; alpha is per TS_REF_LOOP_MS so the time constant
-	 * does not depend on the control period (UMB-64). */
-	float alpha = (previous_sample_valid && dt > 0.0f && dt < 0.5f)
-			      ? ts_ema_alpha(IMU_EMA_ALPHA, dt) : IMU_EMA_ALPHA;
+	/* EMA low-pass filter. IMU_EMA_ALPHA is per TS_REF_LOOP_MS; derived from
+	 * the nominal control period (not the jittery measured dt), so it is
+	 * exactly IMU_EMA_ALPHA at the reference period (UMB-64). */
+	float alpha = ts_ema_alpha(IMU_EMA_ALPHA, c.loop_ms);
 	yaw_rate = alpha * raw_rate + (1.0f - alpha) * yaw_rate;
 
 	/* Integrate heading */
+	int64_t now = k_ticks_to_us_floor64(k_uptime_ticks());
+	float dt = (now - prev_us) / 1e6f;
+	prev_us = now;
 
 	if (previous_sample_valid && dt > 0.0f && dt < 0.5f) {
 		heading += yaw_rate * dt;

@@ -62,7 +62,7 @@ static float pid_measure_step(const struct car_settings *cfg, uint32_t dc,
 		raw = (dc / (float)cfg->encoder_holes) *
 		      ((float)M_PI * cfg->wheel_diam_m) / dt;
 	}
-	float a = ts_ema_alpha(0.7f, dt);
+	float a = ts_ema_alpha(0.7f, cfg->loop_ms);
 
 	filtered = a * raw + (1.0f - a) * prev_filtered;
 	return taho_time_since_last_us() > stale_us ? 0.0f : filtered;

@@ -80,13 +80,14 @@ static void decay_cases(void)
 
 static void ema_cases(void)
 {
-	CHECK(fabsf(ts_ema_alpha(0.7f, 0.080f) - 0.7f) < 1e-5f);
-	CHECK(fabsf(ts_ema_alpha(0.3f, 0.080f) - 0.3f) < 1e-5f);
-	/* step response after 160 ms equal for 4x40 and 2x80 (anchored at 80 ms) */
-	float a40 = ts_ema_alpha(0.7f, 0.040f), a80 = ts_ema_alpha(0.7f, 0.080f);
-	CHECK(a80 == 0.7f || fabsf(a80 - 0.7f) < 1e-5f);
+	/* exactly the old constants at LMS 80, no powf rounding, no jitter input */
+	CHECK(ts_ema_alpha(0.7f, 80) == 0.7f);
+	CHECK(ts_ema_alpha(0.3f, 80) == 0.3f);
+	/* equal step response over 160 ms: 4 x 40 ms vs 2 x 80 ms */
+	float a40 = ts_ema_alpha(0.7f, 40), a80 = ts_ema_alpha(0.7f, 80);
 	float y40 = 0, y80 = 0;
 
+	CHECK(a40 > 0.0f && a40 < a80);
 	for (int i = 0; i < 4; i++) {
 		y40 = a40 * 1.0f + (1 - a40) * y40;
 	}
@@ -94,7 +95,9 @@ static void ema_cases(void)
 		y80 = a80 * 1.0f + (1 - a80) * y80;
 	}
 	CHECK(fabsf(y40 - y80) < 1e-4f);
-	CHECK(ts_ema_alpha(0.3f, 0.0f) == 0.3f && ts_ema_alpha(0.3f, 5.0f) == 0.3f);
+	/* slow loops: alpha stays in (0,1], tends to "take the new sample" */
+	CHECK(ts_ema_alpha(0.7f, 1000) <= 1.0f && ts_ema_alpha(0.7f, 1000) > 0.99f);
+	CHECK(ts_ema_alpha(0.7f, 0) > 0.0f); /* bad period is clamped */
 }
 
 static void migration_cases(void)

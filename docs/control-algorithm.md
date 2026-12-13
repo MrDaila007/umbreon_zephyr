@@ -138,7 +138,7 @@ The robot detects stuck conditions when:
 2. Measured speed is near zero
 
 A counter increments each loop iteration while stuck. When it exceeds `STK`
-(default 320 ms; converted to `ceil(STK / LMS)` ticks, independent of `LMS`), the escape sequence triggers:
+(default 320 ms; converted to `ceil(STK / LMS)` ticks, independent of `LMS`). Per-tick filters and decays are anchored at the validated 80 ms control period: `LMS 80` behaves exactly as before and `LMS 40` reproduces that LMS-80 time behaviour, not the old per-tick LMS-40 one, the escape sequence triggers:
 
 ```
 1. Latch the steer side at the escape trigger (`maneuver_start_back`); neutralize; wait for speed < 0.1 m/s or the `reverse_drive_ms` deadline

@@ -138,7 +138,7 @@ float taho_get_speed(void)
 		taho_speed_prev_ms = now_ms;
 		taho_speed_prev_count = cnt;
 
-		float a = ts_ema_alpha(0.7f, dt);
+		float a = ts_ema_alpha(0.7f, c.loop_ms);
 
 		taho_speed_filtered = a * raw_speed + (1.0f - a) * taho_speed_filtered;
 		if (taho_time_since_last_us() > 500000) {

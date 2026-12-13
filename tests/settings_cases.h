@@ -58,7 +58,7 @@ static void settings_valid_cases(void)
 	CHECK(settings_parse(&c, "MSP=1800,XSP=1900,NTP=130,XNP=140"));
 	CHECK(c.min_speed == 1800 && c.max_speed == 1900 && c.neutral_point == 130);
 	CHECK(settings_parse(&c, "XSP=1600,MSP=1500,XNP=120,NTP=90"));
-	CHECK(settings_parse(&c, "KP=1,KP=2,RCW=0,WDT=1,WMT=1,TGF=1,LMS=1000"));
+	CHECK(settings_parse(&c, "KP=1,KP=2,RCW=0,WDT=1,WMT=1,TGF=1,LMS=1000,STK=1000,STL=1000"));
 	CHECK(c.pid_kp == 2 && !c.race_cw && c.wrong_detect_mode == 1 && c.loop_ms == 1000);
 	CHECK(settings_parse(&c, "MSP=1500,XSP=1500,BSP=1500,MNP=0,NTP=0,XNP=0"));
 	CHECK(settings_parse(&c, "MSP=2000,XSP=2000,BSP=1000,MNP=180,NTP=180,XNP=180"));
