@@ -7,6 +7,8 @@ created: 2026-12-13
 
 One row per hardware test or capture, newest first. It ties each result to the firmware version and commit, the build, the setup and the settings, so a change in behaviour can be traced to a step. Raw data is in `data/bench/` (outside the vault, see `data/bench/README.md`). Analysis: [[robot/Physical tests]]. Stall trend: [[testing/i2c1 stall rate]].
 
+Registry of all versions with status and the last stable one: [[testing/Firmware versions]].
+
 Firmware version to commit map (from `src/version.h` at each commit; commit times CET):
 
 | FW | Commit | Commit time | Change |
@@ -55,9 +57,9 @@ A time shown as "before 13:41" or "after 14:57" is bounded by neighbours, not me
 Rule: every hardware test gets an entry with FW version, commit and data file before any conclusion is drawn from it. A test with no saved data gets an entry too, with "not saved".
 
 1. Take the next ID `T-YYYYMMDD-NN` for the day.
-2. Read the FW from `$GET` (`FWV=`) or the boot line. For a dirty build write `*` and the base commit. Add a row to the version table above when a commit bumps `FW_VERSION`.
+2. Update the row of that version in [[testing/Firmware versions]] (status, tests, problems). Read the FW from `$GET` (`FWV=`) or the boot line. For a dirty build write `*` and the base commit. Add a row to the version table above when a commit bumps `FW_VERSION`.
 3. Save the raw capture under `data/bench/<date>-<name>/` with a README, and list it in `data/bench/README.md`.
 4. Fill the row from the template [[templates/Test entry]]: date, FW (commit), build, setup (power source, battery voltage, who touched the car), settings changed vs defaults (from `$CFG`), duration, key numbers, data path, task or ADR.
 5. If the test measures a rate (stalls, resets), add it to the table in [[testing/i2c1 stall rate]].
 
-Related: [[Home]], [[robot/Physical tests]], [[testing/i2c1 stall rate]], [[templates/Test entry]]
+Related: [[Home]], [[testing/Firmware versions]], [[robot/Physical tests]], [[testing/i2c1 stall rate]], [[templates/Test entry]]

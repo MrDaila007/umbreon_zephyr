@@ -1,0 +1,100 @@
+---
+tags: [testing, firmware]
+created: 2026-12-13
+---
+
+# Firmware versions
+
+Registry of every firmware version (`FW_VERSION` in `src/version.h`), with the highest test status it reached, the evidence and the known problems. Owner request (2026-12-13): know which version was the last stable one on which something worked. Evidence rows: [[testing/Test log]]; stall data: [[testing/i2c1 stall rate]]; measurements: [[robot/Physical tests]]; steps: [[journal/2026-12-11]].
+
+## Status legend
+
+| Status | Meaning |
+|---|---|
+| `built` | compiled only |
+| `host-tested` | `make test-host` passes (host evidence says nothing about target behaviour) |
+| `bench` | flashed, bench or wheels-up checks done |
+| `soak` | long idle capture (15 min or more) on the flashed car |
+| `floor` | floor runs |
+| `track` | run on the race track |
+| `stable` | owner-approved baseline. Set only by the owner |
+| `broken` | a defect makes it unusable; the reason is in the row |
+| `superseded` | replaced by a newer version that fixes a named problem |
+
+Statuses are cumulative in the order built, host-tested, bench, soak, floor, track. The table shows the highest reached. `broken` and `superseded` are added on top, with a reason.
+
+## Current
+
+| Item | Value |
+|---|---|
+| On the car now | 2.0.19 (`e1b8c36`) [VERIFIED: `$GET` `FWV=2.0.19 (e1b8c36)` in the 2026-12-12 passive capture, T-20261212-01] |
+| Last stable | 2.0.19 (`e1b8c36`), **PROPOSED, the owner must confirm**. Reason: the newest version with flashed evidence (bench, soak, floor) and no open regression; it fixes the watchdog resets of 2.0.18 (UMB-44). Open caveat: ToF bus stalls still occur (12 to 22 per hour on the bench, each recovered in about 1.8 s) |
+| Newest built | 2.0.25 (`d6f1af8`, `feature/zephyr-v4.4`, not pushed), host-tested, never flashed |
+
+## Versions, newest first
+
+"Flashed" means a `FWV=` or boot line, or an owner statement, ties the version to a car. Dates are commit dates (CET). Branch is where the commit lives today.
+
+| FW | Commit(s) | Date | Branch | What changed | Highest status | Tests | Known problems | Flashed |
+|---|---|---|---|---|---|---|---|---|
+| 2.0.25 | `d6f1af8` | 2026-12-13 | `feature/zephyr-v4.4`, `feat/umb-64-time-based-thresholds` | nominal-period EMA alpha, reject tick-like STK/STL, CRLF and comment cleanups | host-tested (`make test-host`, race and bench builds PASS, Step 20) | none on hardware | needs bench check of UMB-11 and the STK/STL migration (NVS v15) | N |
+| 2.0.24 | `2e6ff5a` | 2026-12-13 | same | report `$RUN` stuck_time in ms | built | none | | N |
+| 2.0.23 | `b0a6dab` | 2026-12-13 | same | filter and decay constants anchored at the 80 ms reference period | built | none | | N |
+| 2.0.22 | `5684554` | 2026-12-13 | same | keep CRLF line endings in car.c, imu.c, tests.c | built | none | | N |
+| 2.0.21 | `1482812` | 2026-12-13 | `fix/umb-11-reverse-steer` and the above | reverse steers toward the near wall, side latched, burst K-turn signs kept (UMB-11) | built | none | | N |
+| 2.0.20 | `6295983` | 2026-12-11 | `feature/zephyr-v4.4` line | floor-tuned launch defaults MSP 1535, KOP 25, KOM 400 (UMB-40, [[decisions/ADR-003 Launch tuning defaults]]) | built | none (same values were tried on 2.0.19 via NVS in T-20261211-18) | never flashed as of 2026-12-13 | N |
+| 2.0.19 | `e1b8c36` | 2026-12-11 | `fix/umb-44-i2c-wdt`, `chore/import-esp8266-bridge` | recover a stuck ToF I2C bus without starving the watchdog (UMB-44, [[decisions/ADR-004 Stuck ToF I2C bus recovery]]) | `soak` + `floor` (no track). `stable` PROPOSED | T-20261211-15, -16, -17, -18, -19, T-20261212-01 | ToF bus stalls remain: 3 in 895 s (fresh), 11 in 1803 s (4 h uptime, battery at cutoff 6.00 V); recovery 1.74 to 1.88 s, 2 of 11 with rc=-16. 0.3 m/s launch peaks 0.46 (target 0.3). WiFi dropped twice on the floor | Y (on the car now) |
+| 2.0.18 | `89babd5` | 2026-12-11 | `fix/umb-40-launch-windup` | cap launch windup at the first tacho pulse (UMB-40) | `soak`. `superseded` by 2.0.19: idle watchdog resets from bus stalls | T-20261211-10, -11, -12, (-14 on a dev build `89babd5*`) | 5 watchdog resets in 862 s at idle (UMB-44) | Y |
+| 2.0.17 | `e493d2e` | 2026-12-11 | `fix/umb-43-manual-telemetry` | manual `$DRV` refresh keeps mode state, CSV telemetry flows (UMB-43) | floor [ASSUMED] (flashed version in T-20261211-08, -09 is "2.0.16 or 2.0.17") | T-20261211-08, -09 (ambiguous) | no separate evidence; launch overshoot 0.82 to 0.89 m/s | unknown |
+| 2.0.16 | `f031fc8` | 2026-12-11 | `fix/umb-40-launch-windup`, `fix/umb-43-manual-telemetry` | speed PID measures pulse-interval speed (UMB-42) | bench (dirty build before the commit) | T-20261211-04 to -07 (dev builds); -08, -09 ambiguous | not tagged: the bench runs used a dirty build, not the commit | unknown for the commit |
+| 2.0.15 | `cf78544` | 2026-12-11 | `chore/import-esp8266-bridge` line | refuse motion before control starts; STOP aborts ESC calibration | bench. `superseded` by 2.0.16 | T-20261211-01, -02, -03 | ESC speed jitter sd 13.6 us (32 of 55 jumps over 10 us), manual motor jerky (UMB-42) | Y |
+| 2.0.14 | `3a55054` | 2026-12-10 | `chore/import-esp8266-bridge` line | `$CFG` reply and OLED settings menu built from the shared table | bench [UNKNOWN, owner says "about 2.0.14"] | T-20261210-01 to -03 | version not recorded in the files | unknown |
+| 2.0.13 | `938b43f` | 2026-12-10 | same | setting limits and defaults expanded from `shared/settings_params.def` | built | none | | unknown |
+| 2.0.12 | none of its own (value exists only in the merge result `b8003d1`) | 2026-12-10 | same | merge of review fixes | built | none | | unknown |
+| 2.0.11 | `83c6cce` | 2026-12-10 | `fix/review-2026-12-10` | 2026-12-10 review fixes, debug tooling and bench findings | built | none | | unknown |
+| 2.0.10 | `f484438`, `6ccb2b5` | 2026-12-10 | `feature/zephyr-v4.4` line | CI workflow fix; snapshot of work in progress | built | none | | unknown |
+| 2.0.9 | `5f8e377` | 2026-09-07 | `review/2026-12-10-full`, older line | docs: accelerator policy merged into AGENTS.md (version only bumped) | built | none | | unknown |
+| 2.0.8 | `d3d874d` | 2026-07-10 | older line | maneuvering mode parameters made boolean | built | none | | unknown |
+| 2.0.7 | `ff39d3f` | 2026-07-06 | older line | settings and display parameters for maneuvering modes | built | none | | unknown |
+| 2.0.6 | `e05947d` | 2026-07-06 | older line | SNS recover action | built | none | | unknown |
+| 2.0.5 | `3530f48` | 2026-07-06 | older line | build label shown in the UI | built | none | | unknown |
+| 2.0.4 | `dd4da97` | 2026-07-06 | older line | race and bench build configurations | built | none | | unknown |
+| 2.0.3 | `f116be2` | 2026-07-02 | older line | pinout docs (version only bumped) | built | none | | unknown |
+| 2.0.2 | `5e6b334` | 2026-07-02 | older line | GP18 piezo buzzer support | built | none | | unknown |
+| 2.0.1 | `232e10a` | 2026-07-02 | older line | show firmware commit metadata | built | none | | unknown |
+| 2.0.0 | `355e8a6` | 2026-06-03 | older line | boot splash screen with logo and version | built | none | | unknown |
+
+2.0.0 to 2.0.9 predate this registry (July to September 2026): no test evidence exists in the vault, so they are `built`, flashed unknown. `origin/feature/zephyr-v4.4` is at `0da7505` = 2.0.20-era base, not 2.0.25 (the local branch is ahead and not pushed). Dev builds with no version bump (UMB-42 and UMB-44 rounds, marked `*` in the Test log) are not rows; their evidence is attached to the base version.
+
+Commit to version was read from `git log --all -p -- src/version.h`. The commit that bumps the version is the build that was flashed, except for dev builds.
+
+## Local git tags
+
+Annotated, local only, never pushed. A tag marks a version that was flashed and tested, on the commit whose build was flashed.
+
+| Tag | Commit | Message |
+|---|---|---|
+| `fw/2.0.15` | `cf78544` | bench, superseded; T-20261211-01..03 |
+| `fw/2.0.18` | `89babd5` | soak, superseded (idle watchdog resets); T-20261211-10..12 |
+| `fw/2.0.19` | `e1b8c36` | soak+floor, stable PROPOSED; T-20261211-15..19, T-20261212-01 |
+
+Not tagged, mapping unverified: 2.0.16 (bench runs used a dirty build before `f031fc8`), 2.0.17 (ambiguous in T-20261211-08, -09), 2.0.14 (owner estimate, no version string), 2.0.20 and later (never flashed).
+
+## Rules
+
+1. A version gets a row when it is built for flashing (that is, when the hook bumps `FW_VERSION` on a code commit that will be flashed or merged).
+2. Every flash and every test adds evidence: update the row (status, tests, problems, flashed) and add a row to [[testing/Test log]] ([[templates/Test entry]] has an FW status field).
+3. `stable` is set only by the owner, in a journal step. Record who and when, then create or move the tag note here. The previous stable version stays as a fallback and keeps its tag.
+4. Tags: `fw/<version>` is created only for flashed and tested versions, after the mapping is verified from a `FWV=` line.
+5. Never raise a status from host-only evidence beyond `host-tested`. Dirty or dev builds do not raise the status of the base version above what its own commit was verified at.
+6. Read the version on the car: `$GET` reply contains `FWV=<version> (<hash>)`; the OLED boot splash and menu show the build label (version and hash). A `DEV` or `nogit` label means the build had no git metadata and cannot be mapped.
+
+## Proposal: expose the test status in the firmware (not implemented)
+
+- Already there: `FW_VERSION`, `FW_GIT_HASH` and `FW_BUILD_LABEL` in `$GET` and on the OLED.
+- Add a build channel: a Kconfig/CMake option `APP_FW_CHANNEL` with values `dev` (default) and `stable`, passed by the build only when the working tree is clean and `HEAD` is exactly a `fw/<version>` tag that the owner marked stable (a make target such as `make build-stable` that checks `git describe --exact-match --tags` and a clean tree).
+- Show it: `FWV=2.0.19 (e1b8c36) CH=stable` in `$GET`/`$CFG`, and a suffix on the OLED label (`2.0.19 s` or `2.0.20 dev`). Also add a `dirty` flag from `git status` so a modified tree is visible on the car.
+- Keep the test status out of the binary (it changes after the build). The registry stays here; the firmware only says "built from a stable tag". The race build can refuse to arm with a `dev` channel only if the owner wants that rule (a separate decision).
+- Log `CH=` in the boot line so soak captures prove which channel ran.
+
+Related: [[Home]], [[testing/Test log]], [[robot/Physical tests]], [[testing/i2c1 stall rate]], [[templates/Test entry]]
