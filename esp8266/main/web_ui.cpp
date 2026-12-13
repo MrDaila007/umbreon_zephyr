@@ -521,10 +521,10 @@ TT[k]=p[5]+(t==='b'?'':(p[5]?' ':'')+'Диапазон: '+p[2]+'…'+p[3]+'.');
 });
 GR.push(row);
 });
-LB.IMU='IMU';LB.DBG='Debug';LB.SNS='Sensors';LB.SMX='Max Range';LB.FWV='Firmware';
+LB.IMU='IMU';LB.DBG='Debug';LB.SNS='Sensors';LB.SMX='Max Range';LB.FWV='Firmware';LB.CH='Channel';LB.DIRTY='Dirty';
 BL.IMU=1;BL.DBG=1;
-GR.push(['\u2139 Info','IMU','DBG','SNS','SMX','FWV']);
-var RO={IMU:1,DBG:1,SNS:1,SMX:1,FWV:1},ST={FWV:1},OR={};
+GR.push(['\u2139 Info','IMU','DBG','SNS','SMX','FWV','CH','DIRTY']);
+var RO={IMU:1,DBG:1,SNS:1,SMX:1,FWV:1,CH:1,DIRTY:1},ST={FWV:1,CH:1},OR={};
 
 function uFW(v,subj,rst){
 var el=Q('fwV');if(!el||!v)return;

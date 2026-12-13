@@ -130,7 +130,7 @@ test('no $TRK commands (the car has no track learning)', () => {
 function fullCfg(u) {
   const kv = [];
   for (const [, params] of u.ctx.SP) for (const [k, , lo] of params) kv.push(k + '=' + lo);
-  return '$CFG:' + kv.join(',') + ',IMU=1,DBG=1,SNS=6,SMX=2000,FWV=2.0.14';
+  return '$CFG:' + kv.join(',') + ',IMU=1,DBG=1,SNS=6,SMX=2000,FWV=2.0.14 (abc1234) dev,CH=dev,DIRTY=0';
 }
 
 test('settings panel shows every $SET key of the shared table with its range', () => {
@@ -157,7 +157,7 @@ test('settings panel shows every $SET key of the shared table with its range', (
 test('read-only $CFG keys are shown disabled and never written', () => {
   const u = load();
   u.rx(fullCfg(u));
-  for (const k of ['IMU', 'DBG', 'SNS', 'SMX', 'FWV']) {
+  for (const k of ['IMU', 'DBG', 'SNS', 'SMX', 'FWV', 'CH', 'DIRTY']) {
     assert.ok(u.els['p_' + k], 'no input for ' + k);
     assert.strictEqual(u.els['p_' + k].disabled, true, k);
   }

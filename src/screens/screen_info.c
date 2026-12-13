@@ -33,8 +33,9 @@ void screen_info_draw(const struct ui_state *st)
 	u8g2_SetDrawColor(&u8g2, 1);
 
 	/* Build info lines */
-	snprintf(lines[count++], 22, "FW: %s", FW_VERSION_FULL);
+	snprintf(lines[count++], 22, "FW: %s", FW_VERSION_HASH);
 	snprintf(lines[count++], 22, "Build: %s", FW_BUILD_LABEL);
+	snprintf(lines[count++], 22, "Chan: %s", FW_CHANNEL_LABEL);
 	snprintf(lines[count++], 22, "Core: M33 Zephyr v4.4");
 	snprintf(lines[count++], 22, "Det: %s",
 		 cfg.wrong_detect_mode ? "Sensor" : "IMU");

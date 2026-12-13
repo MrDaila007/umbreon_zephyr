@@ -32,6 +32,7 @@ $(PRODUCTION_TESTS): %: %.c $(PRODUCTION_DEPS) settings_cases.h settings_golden.
 	$(CC) $(CFLAGS) $(HOST_FAKE_FLAGS) -o $@ $< fakes/fake_zephyr.c $(if $(filter-out test_settings test_settings_table,$@),../src/settings_validation.c,) $(LDFLAGS) $(HOST_FAKE_LDFLAGS)
 
 test_car_pid_off: test_car_pid.c
+test_wifi_cmd_off: test_wifi_cmd.c
 
 # Compiles the real vl53l0x_enhanced driver against a fake ST API.
 test_vl53_driver: HOST_FAKE_FLAGS := -Ifakes/vl53drv $(HOST_FAKE_FLAGS)
@@ -40,6 +41,7 @@ test_vl53_driver: ../modules/vl53l0x_enhanced/drivers/sensor/vl53l0x/vl53l0x_enh
 test-host: test_unit $(PRODUCTION_TESTS)
 	@python3 ../tools/test_gen_settings.py
 	@python3 ../tools/gen_settings.py --check
+	@sh ./test_check_stable.sh
 	@./test_unit
 	@set -e; for test in $(PRODUCTION_TESTS); do ./$$test; done
 

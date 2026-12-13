@@ -396,7 +396,7 @@ RAM-only (cleared by any reset) and allowed while driving, except `HANG` and
 The robot sends status messages during startup:
 
 ```
-$BOOT:SNS=6,FW=<version> (<hash>),RST=POR,SUBJ=<subject>
+$BOOT:SNS=6,FW=<version> (<hash>) <channel>,RST=POR,SUBJ=<subject>
 $EV:4012,BOOT,cause=por,prev_fault=0
 $BOOT:READY,UP=4200
 ```
@@ -442,8 +442,10 @@ with the control thread and is fed only by it.
 
 `FW` and read-only `$GET` key `FWV` both come from `src/version.h` plus the
 current Git commit detected during the firmware build, for example
-`2.0.1 (e4c0dab)`. A trailing `*` on the hash means the firmware was built from
-a dirty worktree. `SUBJ` is the last commit subject. Run `make install-hooks`
+`2.0.25 (d6f1af8) dev`, `2.0.19 (e1b8c36) stable` or `2.0.25 (d6f1af8) dev+dirty`.
+The last word is the channel; `+dirty` means the firmware was built from a
+dirty worktree (also reported as `$GET` key `DIRTY=1`). The channel is `dev`
+unless built with `make build-stable` (see README "Stable channel"). `SUBJ` is the last commit subject. Run `make install-hooks`
 once to enable automatic patch bumps before each commit, or use
 `make version-patch`, `make version-minor`, `make version-major`, and
 `make version-bump VERSION=x.y.z` manually.
@@ -534,7 +536,9 @@ ESP8266 web UI. "Range" is inclusive and enforced by `$SET`; `0/1` entries are
 switches.
 
 Read-only keys appended on `$GET` (not writable via `$SET`): `IMU`, `DBG`, `SNS`,
-`SMX`, `FWV`.
+`SMX`, `FWV`, `CH` (firmware channel, `dev` or `stable`), `DIRTY` (`1` when the
+firmware was built from a dirty worktree). Unknown keys are ignored by the web
+UI parser; it shows `CH` and `DIRTY` in the Info group.
 
 Float keys are printed with `%.6g` (up to 6 significant digits, no trailing
 zeros, e.g. `KP=30`, `SPD1=0.48`), so a `$GET` → `$SET` round trip (web UI

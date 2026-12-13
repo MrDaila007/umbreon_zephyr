@@ -133,6 +133,27 @@ make build-usb              # USB CDC-ACM console instead (Pico 2)
 make build-usb-pico2w       # USB CDC-ACM console (Pico 2W)
 ```
 
+#### Stable channel
+
+Every build carries a channel: `dev` (default) or `stable`, shown as
+`2.0.25 (d6f1af8) dev`, `2.0.19 (e1b8c36) stable` or `... dev+dirty` in the
+boot line, `$BOOT`, `$GET` (`FWV`, `CH`, `DIRTY`) and the OLED Info screen.
+
+```bash
+make build-stable           # Pico 2 race build, channel stable -> ./build
+make build-stable-pico2w    # Pico 2W variant -> ./build-pico2w
+make check-stable           # only run the gate
+```
+
+`build-stable` fails unless the working tree is clean and HEAD is exactly the
+commit of an annotated tag `fw/<FW_VERSION>` whose message contains `STABLE`
+(`tools/check_stable.sh`). Mark a verified commit with:
+
+```bash
+git tag -a fw/<ver> <commit> -m "FW <ver>: STABLE <notes>"
+git tag -l fw/<ver> -n1
+```
+
 Pico 2W uses the same car pins and the ESP8266 on UART1. GP23, GP24, GP25 and GP29 stay with the onboard CYW43439, and that radio is left disabled. The Pico 2W user LED does not blink. Flash the 2W image with `make flash-pico2w`.
 
 Or manually:
@@ -323,6 +344,7 @@ shown in yellow. Real overlaps are red and block CI.
 | `make setup` | Run `setup_zephyr.sh` (full environment setup) |
 | `make install-hooks` | Enable the pre-commit firmware version bump hook |
 | `make build` | Build firmware (UART console) |
+| `make build-stable` | Race build, channel `stable` (clean tree at `fw/<ver>` STABLE tag only) |
 | `make build-usb` | Build firmware (USB console) |
 | `make build-hil` | Build for bare HIL (IMU/VL53 disabled) |
 | `make version-patch` | Bump firmware patch version in `src/version.h` |

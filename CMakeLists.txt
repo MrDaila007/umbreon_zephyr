@@ -29,6 +29,7 @@ project(umbreon_zephyr)
 find_package(Git QUIET)
 set(FW_GIT_HASH "unknown")
 set(FW_COMMIT_SUBJECT "unknown")
+set(FW_DIRTY 0)
 if(Git_FOUND)
   execute_process(
     COMMAND ${GIT_EXECUTABLE} rev-parse --short=7 HEAD
@@ -44,15 +45,30 @@ if(Git_FOUND)
     OUTPUT_STRIP_TRAILING_WHITESPACE
     ERROR_QUIET
   )
+  # Dirty = any tracked change (staged or not) or untracked non-ignored file.
   execute_process(
-    COMMAND ${GIT_EXECUTABLE} diff --quiet
+    COMMAND ${GIT_EXECUTABLE} status --porcelain
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-    RESULT_VARIABLE FW_GIT_DIRTY
+    OUTPUT_VARIABLE FW_GIT_STATUS
     ERROR_QUIET
   )
-  if(FW_GIT_DIRTY)
-    string(APPEND FW_GIT_HASH "*")
+  if(NOT "${FW_GIT_STATUS}" STREQUAL "")
+    set(FW_DIRTY 1)
   endif()
+endif()
+
+# Firmware channel: dev (default) or stable. `make build-stable` passes
+# stable only after tools/check_stable.sh; refuse a dirty tree here too.
+set(FW_CHANNEL "dev" CACHE STRING "Firmware channel: dev or stable")
+if(NOT FW_CHANNEL STREQUAL "dev" AND NOT FW_CHANNEL STREQUAL "stable")
+  message(FATAL_ERROR "FW_CHANNEL must be dev or stable (got '${FW_CHANNEL}')")
+endif()
+if(FW_CHANNEL STREQUAL "stable" AND FW_DIRTY)
+  message(FATAL_ERROR "FW_CHANNEL=stable requires a clean working tree")
+endif()
+set(FW_CHANNEL_LABEL "${FW_CHANNEL}")
+if(FW_DIRTY)
+  string(APPEND FW_CHANNEL_LABEL "+dirty")
 endif()
 
 if(RACE_BUILD)

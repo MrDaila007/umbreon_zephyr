@@ -40,7 +40,7 @@ SIM_PATH     ?= /home/$(USER)/Documents/roborace/simulation/sim.py
 VERSION_FILE ?= src/version.h
 PART         ?= patch
 
-.PHONY: setup install-hooks build build-race build-bench build-usb build-hil \
+.PHONY: build-stable build-stable-pico2w check-stable setup install-hooks build build-race build-bench build-usb build-hil \
 	build-pico2w build-bench-pico2w build-usb-pico2w build-hil-pico2w flash-pico2w \
 	flash flash-probe flash-stlink monitor monitor-uart0 monitor-probe clean test test-host test-ztest \
 	hil-deps hil-real hil-sim hil-dual hil-smoke hil-endurance hil-motor wifi-run-log check-ui check-ui-dashboard check-ui-screens \
@@ -78,10 +78,21 @@ check-ui-screens:
 
 build: build-race
 
+# Stable channel: only from a clean tree at an annotated fw/<FW_VERSION> tag
+# whose message contains STABLE (see tools/check_stable.sh).
+check-stable:
+	sh tools/check_stable.sh
+
+build-stable: check-stable
+	$(MAKE) build-race FW_CHANNEL_ARG=-DFW_CHANNEL=stable
+
+build-stable-pico2w: check-stable
+	$(MAKE) build-race BOARD=$(BOARD_PICO2W) BUILD_DIR=$(BUILD_DIR_PICO2W) FW_CHANNEL_ARG=-DFW_CHANNEL=stable
+
 build-race:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \
 	cd $(ZEPHYR_DIR) && \
-	west build -b $(BOARD) -d $(BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=ON $(SENSOR_POLL_ARG)
+	west build -b $(BOARD) -d $(BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=ON $(SENSOR_POLL_ARG) $(FW_CHANNEL_ARG)
 
 build-bench:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \

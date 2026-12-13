@@ -129,6 +129,7 @@ Preserved verbatim (pre-merge) as `AGENTS.original.md`.
 ## Build
 - Race / track (default, no UART0 debug): `make build` or `make build-race` → `./build`
 - Pico 2W race build (same pins, ESP8266, onboard radio off): `make build-pico2w` → `./build-pico2w`
+- Stable channel: `make build-stable` (Pico 2W: `make build-stable-pico2w`); refuses unless the tree is clean and HEAD is at annotated tag `fw/<FW_VERSION>` whose message contains `STABLE`. Tag with `git tag -a fw/<ver> <commit> -m "FW <ver>: STABLE ..."`. All other builds are channel `dev`.
 - Bench debug (UART0 console, logs, $ commands on GP16/GP17): `make build-bench` → `./build-bench`; Pico 2W: `make build-bench-pico2w`
 - USB console (bench): `make build-usb`; Pico 2W: `make build-usb-pico2w`
 - HIL (no sensors): `make build-hil`; Pico 2W: `make build-hil-pico2w`

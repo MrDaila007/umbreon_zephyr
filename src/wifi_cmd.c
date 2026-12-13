@@ -417,7 +417,7 @@ static void cmd_get(void)
 	k_mutex_lock(&cfg_get_mutex, K_FOREVER);
 
 	/* Settable keys come from shared/settings_params.def; the read-only
-	 * IMU/DBG/SNS/SMX/FWV tail is appended here. */
+	 * IMU/DBG/SNS/SMX/FWV/CH/DIRTY tail is appended here. */
 	int n = snprintf(out, sizeof(out), "$CFG:");
 	int body = settings_format_cfg(&c, out + n, sizeof(out) - (size_t)n);
 	if (body < 0) {
@@ -425,8 +425,9 @@ static void cmd_get(void)
 	} else {
 		n += body;
 		snprintf(out + n, sizeof(out) - (size_t)n,
-			 ",IMU=1,DBG=1,SNS=%d,SMX=%d,FWV=%s\n", SENSOR_COUNT,
-			 MAX_SENSOR_RANGE, FW_VERSION_FULL);
+			 ",IMU=1,DBG=1,SNS=%d,SMX=%d,FWV=%s,CH=%s,DIRTY=%d\n",
+			 SENSOR_COUNT, MAX_SENSOR_RANGE, FW_VERSION_FULL,
+			 FW_CHANNEL, FW_DIRTY);
 		wifi_cmd_send(out);
 	}
 	k_mutex_unlock(&cfg_get_mutex);
