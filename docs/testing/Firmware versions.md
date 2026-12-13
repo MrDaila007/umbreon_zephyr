@@ -28,7 +28,7 @@ Statuses are cumulative in the order built, host-tested, bench, soak, floor, tra
 | Item | Value |
 |---|---|
 | On the car now | 2.0.19 (`e1b8c36`) [VERIFIED: `$GET` `FWV=2.0.19 (e1b8c36)` in the 2026-12-12 passive capture, T-20261212-01] |
-| Last stable | 2.0.19 (`e1b8c36`), **PROPOSED, the owner must confirm**. Reason: the newest version with flashed evidence (bench, soak, floor) and no open regression; it fixes the watchdog resets of 2.0.18 (UMB-44). Open caveat: ToF bus stalls still occur (12 to 22 per hour on the bench, each recovered in about 1.8 s) |
+| Last stable | 2.0.19 (`e1b8c36`), **STABLE, approved by the owner 2026-12-13**. Reason: the newest version with flashed evidence (bench, soak, floor) and no open regression; it fixes the watchdog resets of 2.0.18 (UMB-44). Open caveat: ToF bus stalls still occur (12 to 22 per hour on the bench, each recovered in about 1.8 s) |
 | Newest built | 2.0.25 (`d6f1af8`, `feature/zephyr-v4.4`, not pushed), host-tested, never flashed |
 
 ## Versions, newest first
@@ -43,7 +43,7 @@ Statuses are cumulative in the order built, host-tested, bench, soak, floor, tra
 | 2.0.22 | `5684554` | 2026-12-13 | same | keep CRLF line endings in car.c, imu.c, tests.c | built | none | | N |
 | 2.0.21 | `1482812` | 2026-12-13 | `fix/umb-11-reverse-steer` and the above | reverse steers toward the near wall, side latched, burst K-turn signs kept (UMB-11) | built | none | | N |
 | 2.0.20 | `6295983` | 2026-12-11 | `feature/zephyr-v4.4` line | floor-tuned launch defaults MSP 1535, KOP 25, KOM 400 (UMB-40, [[decisions/ADR-003 Launch tuning defaults]]) | built | none (same values were tried on 2.0.19 via NVS in T-20261211-18) | never flashed as of 2026-12-13 | N |
-| 2.0.19 | `e1b8c36` | 2026-12-11 | `fix/umb-44-i2c-wdt`, `chore/import-esp8266-bridge` | recover a stuck ToF I2C bus without starving the watchdog (UMB-44, [[decisions/ADR-004 Stuck ToF I2C bus recovery]]) | `soak` + `floor` (no track). `stable` PROPOSED | T-20261211-15, -16, -17, -18, -19, T-20261212-01 | ToF bus stalls remain: 3 in 895 s (fresh), 11 in 1803 s (4 h uptime, battery at cutoff 6.00 V); recovery 1.74 to 1.88 s, 2 of 11 with rc=-16. 0.3 m/s launch peaks 0.46 (target 0.3). WiFi dropped twice on the floor | Y (on the car now) |
+| 2.0.19 | `e1b8c36` | 2026-12-11 | `fix/umb-44-i2c-wdt`, `chore/import-esp8266-bridge` | recover a stuck ToF I2C bus without starving the watchdog (UMB-44, [[decisions/ADR-004 Stuck ToF I2C bus recovery]]) | `soak` + `floor` (no track). **`stable`** (owner 2026-12-13) | T-20261211-15, -16, -17, -18, -19, T-20261212-01 | ToF bus stalls remain: 3 in 895 s (fresh), 11 in 1803 s (4 h uptime, battery at cutoff 6.00 V); recovery 1.74 to 1.88 s, 2 of 11 with rc=-16. 0.3 m/s launch peaks 0.46 (target 0.3). WiFi dropped twice on the floor | Y (on the car now) |
 | 2.0.18 | `89babd5` | 2026-12-11 | `fix/umb-40-launch-windup` | cap launch windup at the first tacho pulse (UMB-40) | `soak`. `superseded` by 2.0.19: idle watchdog resets from bus stalls | T-20261211-10, -11, -12, (-14 on a dev build `89babd5*`) | 5 watchdog resets in 862 s at idle (UMB-44) | Y |
 | 2.0.17 | `e493d2e` | 2026-12-11 | `fix/umb-43-manual-telemetry` | manual `$DRV` refresh keeps mode state, CSV telemetry flows (UMB-43) | floor [ASSUMED] (flashed version in T-20261211-08, -09 is "2.0.16 or 2.0.17") | T-20261211-08, -09 (ambiguous) | no separate evidence; launch overshoot 0.82 to 0.89 m/s | unknown |
 | 2.0.16 | `f031fc8` | 2026-12-11 | `fix/umb-40-launch-windup`, `fix/umb-43-manual-telemetry` | speed PID measures pulse-interval speed (UMB-42) | bench (dirty build before the commit) | T-20261211-04 to -07 (dev builds); -08, -09 ambiguous | not tagged: the bench runs used a dirty build, not the commit | unknown for the commit |
@@ -76,7 +76,7 @@ Annotated, local only, never pushed. A tag marks a version that was flashed and 
 |---|---|---|
 | `fw/2.0.15` | `cf78544` | bench, superseded; T-20261211-01..03 |
 | `fw/2.0.18` | `89babd5` | soak, superseded (idle watchdog resets); T-20261211-10..12 |
-| `fw/2.0.19` | `e1b8c36` | soak+floor, stable PROPOSED; T-20261211-15..19, T-20261212-01 |
+| `fw/2.0.19` | `e1b8c36` | soak+floor, STABLE (owner 2026-12-13); T-20261211-15..19, T-20261212-01 |
 
 Not tagged, mapping unverified: 2.0.16 (bench runs used a dirty build before `f031fc8`), 2.0.17 (ambiguous in T-20261211-08, -09), 2.0.14 (owner estimate, no version string), 2.0.20 and later (never flashed).
 

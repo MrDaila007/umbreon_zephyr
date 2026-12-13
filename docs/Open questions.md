@@ -13,5 +13,10 @@ tags: [questions]
 | Q5 | Take the ToF pins for bus recovery from the devicetree instead of hard-coding GP2/GP3? | A pin change would silently break recovery. | — | — |
 | Q6 | Make the VL53L0X driver pass `-EBUSY`/`-ETIME` up? | Fast bus faults look like a NACK today. | — | — |
 | Q7 | Which of the missing simulation measurements come first: steering angle vs servo, turning radius, braking, floor friction, battery sag (list in [[robot/Physical tests]])? | The car cannot be calibrated in simulation without them. | Simulation | — |
+| Q8 | Maneuver test thresholds: BACK \|dyaw\| ≥ 15°, drive-off 2 s and ≥ 0.3 m without re-stuck, reverse ≤ 0.6 m; turnaround 180 ± 30°, width ≤ corridor − 150 mm, ≤ 4 s / 6 s; accept a case after 3/3 runs? | Pass/fail of every calibration run. | UMB-27 implementation | — see [[design/2026-12-13 Design — Maneuver tests and calibration]] §6 |
+| Q9 | Burst K-turn forward at 2.5 m/s with full lock (car NVS BFS 2.5, BFM 900): test as is after the stand check, or lower BFS before floor tests? | Safety of the first floor runs. | UMB-27 floor tests | — |
+| Q10 | Make the hard-coded maneuver constants settings (steer 600, side hysteresis 50 mm, min reverse 130 mm, neutral 80 ms, LONG wait 2000 ms, burst steer 1000, LONG forward 700)? | Only settings can be calibrated without reflashing. | UMB-27 | — |
+| Q11 | Size turnarounds for the 950 mm straight or for corners up to 1750 mm (where wrong direction actually happens)? | Footprint pass criterion. | UMB-27 | — |
+| Q12 | Simulator questions (deferred by the owner 2026-12-13): track photo/drawing; which existing physical measurements to reproduce first | Sim validation. | Simulator (on hold) | Partly answered: HIL board = separate Pico 2 / Pico 2 W; `car_get_servo_us()` only in a HIL/sim build flag; first reproduce existing measurements |
 
 Related: [[Home]]

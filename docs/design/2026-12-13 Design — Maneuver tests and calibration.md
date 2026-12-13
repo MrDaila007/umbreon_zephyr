@@ -44,7 +44,7 @@ Consequences for the design:
 | P1 | Run the **real** maneuver code from IDLE in a new control mode `MNVTEST`, not a copy in `tests.c` | Calibration must exercise exactly what races |
 | P2 | One command family `$MNV:<kind>[,k=v...]` (UMB-27), implemented as a `$TEST` entry: same IDLE rule, NAK codes, cancel sources and events | One test framework, one set of rules |
 | P3 | Each run reports one `$TR:MNV` result line with metrics and PASS/FAIL, computed on the car by a pure, host-tested module `mnv_eval` | Works over WiFi and UART, race build included |
-| P4 | Available in race builds, IDLE only (owner wants floor calibration with the race image) | No effect in RUN; Q1 |
+| P4 | **Bench builds only** (owner decision 2026-12-13): `$MNV` and the calibration panel are compiled only into bench builds; the race image stays minimal | Fewer features and states in the race image, less risk of hangs. Calibrated values live in NVS (`storage` partition at 0x3f0000), which survives reflashing: settings persisted across 2.0.15 → 2.0.19 flashes (`$CFG` LMS 80 in the 2026-12-12 capture). Workflow: flash bench, calibrate on the floor, `$SAVE`, flash race |
 | P5 | Calibration is operator-driven: edit, run, read, repeat, Save. The "sweep" runs in the web UI or `hil_runner.py`, never as an unattended firmware loop | The car must be put back against the wall between runs |
 | P6 | A dedicated calibration panel per maneuver, its parameter list generated from `settings_params.def` by a new `SETTINGS_CAL_SET` macro | Single source; owner addition 2026-12-13 |
 
@@ -266,7 +266,7 @@ UMB-64 is not blocking: the tests report ms; the read-only `STK`/`STL` display f
 
 ## 12. Owner questions
 
-1. Include `$MNV` and the panel in the race image (recommended, IDLE only), or bench only?
+1. ~~Include `$MNV` in the race image?~~ **Decided 2026-12-13: bench builds only** (P4).
 2. Accept the default thresholds: BACK \|`dyaw`\| ≥ 15°, drive-off 2 s and ≥ 0.3 m without re-stuck, reverse ≤ 0.6 m; turnaround 180 ± 30°, `lat` ≤ `w` − 150 mm, ≤ 4 s / 6 s; acceptance 3/3 per case?
 3. Burst forward at 2.5 m/s with full lock: test as is behind the stand-first rule, or lower `BFS` before floor tests?
 4. Promote the hard-coded constants (steer 600, hysteresis 50 mm, min reverse 130 mm, neutral 80 ms, LONG wait 2000 ms, burst 1000, LONG forward 700) to settings so they can be calibrated?
