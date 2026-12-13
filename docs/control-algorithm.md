@@ -141,7 +141,7 @@ A counter increments each loop iteration while stuck. When it exceeds `STK`
 (default 25 ticks = 1 second), the escape sequence triggers:
 
 ```
-1. Neutralize; wait for speed < 0.1 m/s or the `reverse_drive_ms` deadline; latch the steer side
+1. Latch the steer side at the escape trigger (`maneuver_start_back`); neutralize; wait for speed < 0.1 m/s or the `reverse_drive_ms` deadline
 2. Brake using `reverse_brake_cmd` for `reverse_brake_ms`, then neutral for 80 ms
 3. Reverse using `reverse_drive_cmd` with the latched steer until front sensors are clear and
    >= 0.13 m travelled, or `reverse_drive_ms` expires (the only bound: no rear sensors)
