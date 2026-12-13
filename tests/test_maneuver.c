@@ -499,6 +499,87 @@ static void maneuver_cases(void)
 	maneuver_tick(&config);
 	assert(mnv == MNV_NONE);
 }
+/* UMB-11: reverse steer = toward the NEAR wall so the nose swings to free
+ * space; latched at start; burst K-turn signs are not overwritten. */
+static void run_to_reverse(void)
+{
+	measured = 0;
+	for (int i = 0; i < 3; i++) {
+		maneuver_tick(&config);
+		if (i < 2)
+			fake_now_ms = mnv_deadline;
+	}
+	assert(mnv == MNV_BACK_REVERSE);
+}
+static void reverse_steer_cases(void)
+{
+	reset();
+	assert(control_request_start());
+	start_state = CTRL_START_RUNNING;
+	work_generation = mode_generation;
+	/* case, left, right, cw, expected steer */
+	static const int t[][4] = {
+		{ 1000, 300, 1, 600 },  { 300, 1000, 1, -600 },
+		{ 1000, 300, 0, 600 },  { 300, 1000, 0, -600 },
+		{ 800, 800, 1, -600 },  { 800, 800, 0, 600 },
+		{ 800, 840, 1, -600 },  { 840, 800, 0, 600 },
+	};
+	for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+		config.race_cw = t[i][2];
+		range[IDX_LEFT] = t[i][0];
+		range[IDX_RIGHT] = t[i][1];
+		maneuver_start_back(&config);
+		assert(mnv_steer == t[i][3]);
+		run_to_reverse();
+		/* distances flip strongly mid-reverse: side stays latched */
+		for (int k = 0; k < 3; k++) {
+			range[IDX_LEFT] = 300 + 500 * (k & 1);
+			range[IDX_RIGHT] = 800 - 500 * (k & 1);
+			range[IDX_FRONT_LEFT] = range[IDX_FRONT_RIGHT] = 50;
+			maneuver_tick(&config);
+			assert(mnv == MNV_BACK_REVERSE);
+			assert(mnv_steer == t[i][3] && steer_out == t[i][3]);
+		}
+		range[IDX_FRONT_LEFT] = range[IDX_FRONT_RIGHT] = 2000;
+		fake_now_ms = mnv_deadline;
+		maneuver_tick(&config);
+		assert(mnv == MNV_NONE);
+		for (int j = 0; j < 6; j++)
+			range[j] = 2000;
+	}
+	/* burst K-turn: reverse +-1000 then forward -+1000, unaffected by sides */
+	for (int cw = 0; cw < 2; cw++) {
+		config.race_cw = cw;
+		reset();
+		config.race_cw = cw;
+		assert(control_request_start());
+		start_state = CTRL_START_RUNNING;
+		work_generation = mode_generation;
+		range[IDX_LEFT] = 1500;
+		range[IDX_RIGHT] = 200;
+		maneuver_start_burst(&config);
+		int rev = cw ? 1000 : -1000;
+		assert(mnv_steer == rev);
+		fake_now_ms = mnv_deadline;
+		maneuver_tick(&config);
+		fake_now_ms = mnv_deadline;
+		maneuver_tick(&config);
+		assert(mnv == MNV_BACK_WAIT_STOP);
+		run_to_reverse();
+		for (int k = 0; k < 3; k++) {
+			range[IDX_LEFT] = k & 1 ? 200 : 1500;
+			range[IDX_RIGHT] = k & 1 ? 1500 : 200;
+			range[IDX_FRONT_LEFT] = range[IDX_FRONT_RIGHT] = 50;
+			maneuver_tick(&config);
+			assert(mnv_steer == rev);
+		}
+		range[IDX_FRONT_LEFT] = range[IDX_FRONT_RIGHT] = 2000;
+		fake_now_ms = mnv_deadline;
+		maneuver_tick(&config);
+		assert(mnv == MNV_BURST_FORWARD);
+		assert(steer_out == cw ? -1000 : 1000);
+	}
+}
 static void maneuver_exit_cases(void)
 {
 	reset();
@@ -508,11 +589,11 @@ static void maneuver_exit_cases(void)
 	range[IDX_LEFT] = 1000;
 	range[IDX_RIGHT] = 300;
 	maneuver_start_back(&config);
-	assert(mnv_steer == -600);
+	assert(mnv_steer == 600); /* left freer: nose left, wheels right */
 	range[IDX_LEFT] = 300;
 	range[IDX_RIGHT] = 1000;
 	maneuver_start_back(&config);
-	assert(mnv_steer == 600);
+	assert(mnv_steer == -600);
 	measured = 1;
 	fake_now_ms = mnv_deadline - 1;
 	maneuver_tick(&config);
@@ -808,6 +889,7 @@ int main(void)
 	backoff_stop_once();
 	maneuver_cases();
 	maneuver_exit_cases();
+	reverse_steer_cases();
 	countdown_cases();
 	debug_event_cases();
 	blackbox_hook_cases();

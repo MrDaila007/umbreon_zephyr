@@ -403,7 +403,6 @@ static enum mnv_phase mnv;
 static int64_t  mnv_deadline;
 static int      mnv_steer;
 static uint32_t mnv_start_count;
-static int      mnv_alt;
 static bool     mnv_burst_chain;
 static float    turns_sensor;
 
@@ -425,10 +424,18 @@ static void maneuver_start_back(const struct car_settings *c)
 	int left  = s[IDX_LEFT];
 	int right = s[IDX_RIGHT];
 
+	/*
+	 * Convention: +steer = wheels right.  Reversing with wheels right
+	 * swings the tail right and turns the NOSE LEFT.  "Nose toward free
+	 * space": steer toward the NEAR wall.  Left freer -> +600, right
+	 * freer -> -600.  Equal sides: nose along the race direction (CW =
+	 * nose right = -600, CCW = +600).  Latched here for the whole
+	 * reverse; the tick never recomputes it (UMB-11).
+	 */
 	if (left > right + 50) {
-		mnv_steer = -600;
-	} else if (right > left + 50) {
 		mnv_steer = 600;
+	} else if (right > left + 50) {
+		mnv_steer = -600;
 	} else {
 		mnv_steer = c->race_cw ? -600 : 600;
 	}
@@ -503,7 +510,6 @@ static void maneuver_tick(const struct car_settings *c)
 		if (now >= mnv_deadline) {
 			guarded_speed(c->reverse_drive_cmd);
 			mnv_start_count = taho_get_count();
-			mnv_alt = 0;
 			mnv_deadline = now + c->reverse_drive_ms;
 			mnv_enter(MNV_BACK_REVERSE);
 		}
@@ -512,7 +518,6 @@ static void maneuver_tick(const struct car_settings *c)
 	case MNV_BACK_REVERSE: {
 		int s[SENSOR_COUNT];
 		sensors_get_distances(s);
-		mnv_alt = !mnv_alt;
 
 		uint32_t delta = taho_get_count() - mnv_start_count;
 		float dist = ((float)delta * (float)M_PI * c->wheel_diam_m)
@@ -540,13 +545,7 @@ static void maneuver_tick(const struct car_settings *c)
 			break;
 		}
 
-		int left  = s[IDX_LEFT];
-		int right = s[IDX_RIGHT];
-		if (left > right + 100) {
-			mnv_steer = -600;
-		} else if (right > left + 100) {
-			mnv_steer = 600;
-		}
+		/* mnv_steer is latched (stuck start or burst K-turn plan). */
 		guarded_steer(mnv_steer);
 		send_run_state(RUN_REVERSE, stuck_time, turns, 0, mnv_steer);
 		break;

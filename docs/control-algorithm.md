@@ -141,11 +141,25 @@ A counter increments each loop iteration while stuck. When it exceeds `STK`
 (default 25 ticks = 1 second), the escape sequence triggers:
 
 ```
-1. Full stop (100 ms)
-2. Short reverse at -150 steering (200 ms)
-3. Long reverse at full opposite lock (1800 ms)
-4. Resume forward driving
+1. Neutralize; wait for speed < 0.1 m/s or the `reverse_drive_ms` deadline; latch the steer side
+2. Brake using `reverse_brake_cmd` for `reverse_brake_ms`, then neutral for 80 ms
+3. Reverse using `reverse_drive_cmd` with the latched steer until front sensors are clear and
+   >= 0.13 m travelled, or `reverse_drive_ms` expires (the only bound: no rear sensors)
+4. Wheels return to the latched steer, heading reset, resume normal control
 ```
+
+**Reverse steering ("nose toward free space").** Convention: `+steer` = wheels
+right. Reversing with wheels right swings the tail right and the **nose left**.
+The car therefore steers toward the *near* wall so the nose points at free space.
+The side is chosen once at escape start (`|left - right| > 50 mm`) and is
+**latched**: it is not recomputed during the reverse.
+
+| Case | Steer during reverse | Nose turns |
+|------|----------------------|------------|
+| left more space | +600 | left |
+| right more space | -600 | right |
+| equal sides, CW (`RCW=1`) | -600 | right (race direction) |
+| equal sides, CCW | +600 | left (race direction) |
 
 ## Wrong-Direction Detection
 
@@ -159,6 +173,13 @@ turns more than `WDD` degrees (default 120°) in the direction opposite to
 3. Reverse using RDC for LDM
 4. Forward at min(SPD2, LFS) for LFM, then resume normal control
 ```
+
+Long maneuver steering: initial lock `+1000` (CW) / `-1000` (CCW) while stopping, forward at `-700` (CW) / `+700` (CCW). Reverse `+1000` and forward `-700` both turn the nose left (CW), so the sequence is kinematically consistent.
+
+Short **burst** variant (K-turn, enabled by the wrong-direction burst setting):
+reverse with a planned `+1000` (CW) / `-1000` (CCW), then forward with `-1000`
+(CW) / `+1000` (CCW). The planned signs are not overridden by the side rule
+above, and sensors never change them mid-reverse.
 
 ## Manual Drive Mode
 
