@@ -241,8 +241,8 @@ enum run_substate {
 	RUN_SENSOR_RECOVERY = 6,
 };
 static int run_state;
-/* $RUN telemetry period (5 ticks at the 40 ms reference period). */
-#define RUN_STATE_TELEM_MS 200
+/* $RUN telemetry period (5 ticks at the 80 ms reference period). */
+#define RUN_STATE_TELEM_MS 400
 static int run_telem_div;
 static int run_csv_telem_div;
 

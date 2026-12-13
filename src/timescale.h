@@ -1,7 +1,7 @@
 /*
  * timescale.h - control-period independent time quantities (UMB-64).
  *
- * The control period LMS is a setting (default 40 ms). Everything that used
+ * The control period LMS is a setting (default 40 ms; the filter/decay constants are anchored at 80 ms). Everything that used
  * to be counted in control ticks is now defined in milliseconds (or as a
  * per-reference-period factor at TS_REF_LOOP_MS) and converted here with the
  * actual period, so changing LMS does not change wall-clock behaviour.
@@ -13,8 +13,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Control period at which the per-tick constants were originally tuned. */
-#define TS_REF_LOOP_MS 40
+/* Control period (the car's validated LMS) at which the per-tick constants were tuned. */
+#define TS_REF_LOOP_MS 80
 #define TS_MIN_LOOP_MS 10
 #define TS_MAX_LOOP_MS 1000
 

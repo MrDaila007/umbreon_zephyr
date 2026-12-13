@@ -43,7 +43,7 @@ static void stuck_stall_wallclock_cases(void)
 	for (size_t i = 0; i < 3; i++) {
 		int t40 = fire_ms(thr[i], 40), t80 = fire_ms(thr[i], 80);
 
-		/* default behaviour at LMS 40 is unchanged: ticks+1 ticks */
+		/* tick-counted semantics unchanged at LMS 40: ticks+1 ticks */
 		CHECK(t40 == (thr[i] / 40 + 1) * 40);
 		/* same wall-clock time within one coarse period */
 		CHECK(abs(t40 - t80) <= 80);
@@ -62,7 +62,7 @@ static void lms_runtime_change_cases(void)
 
 static void decay_cases(void)
 {
-	CHECK(fabsf(ts_decay_per_tick(0.97f, 40) - 0.97f) < 1e-6f);
+	CHECK(fabsf(ts_decay_per_tick(0.97f, 80) - 0.97f) < 1e-6f);
 	/* decay after 960 ms is independent of the period */
 	for (int lms = 10; lms <= 80; lms *= 2) {
 		float v = 1.0f;
@@ -71,18 +71,20 @@ static void decay_cases(void)
 		for (int i = 0; i < n; i++) {
 			v *= ts_decay_per_tick(0.97f, lms);
 		}
-		CHECK(fabsf(v - powf(0.97f, 24.0f)) < 1e-4f);
+		CHECK(fabsf(v - powf(0.97f, 12.0f)) < 1e-4f);
 	}
-	CHECK(fabsf(ts_accum_scale(40) - 1.0f) < 1e-6f);
-	CHECK(fabsf(ts_accum_scale(80) - 2.0f) < 1e-6f);
+	CHECK(fabsf(ts_accum_scale(80) - 1.0f) < 1e-6f);
+	CHECK(fabsf(ts_accum_scale(160) - 2.0f) < 1e-6f);
+	CHECK(fabsf(ts_accum_scale(40) - 0.5f) < 1e-6f);
 }
 
 static void ema_cases(void)
 {
-	CHECK(fabsf(ts_ema_alpha(0.7f, 0.040f) - 0.7f) < 1e-5f);
-	CHECK(fabsf(ts_ema_alpha(0.3f, 0.040f) - 0.3f) < 1e-5f);
-	/* step response after 160 ms equal for 4x40 and 2x80 */
+	CHECK(fabsf(ts_ema_alpha(0.7f, 0.080f) - 0.7f) < 1e-5f);
+	CHECK(fabsf(ts_ema_alpha(0.3f, 0.080f) - 0.3f) < 1e-5f);
+	/* step response after 160 ms equal for 4x40 and 2x80 (anchored at 80 ms) */
 	float a40 = ts_ema_alpha(0.7f, 0.040f), a80 = ts_ema_alpha(0.7f, 0.080f);
+	CHECK(a80 == 0.7f || fabsf(a80 - 0.7f) < 1e-5f);
 	float y40 = 0, y80 = 0;
 
 	for (int i = 0; i < 4; i++) {

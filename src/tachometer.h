@@ -26,7 +26,7 @@ float taho_peek_instant_speed(void);
 
 /* Consecutive implausible PID readings held at the previous measurement
  * before the caller falls back to the per-tick pulse count. */
-#define TAHO_PID_HOLD_MS 120U /* UMB-64: was 3 ticks at 40 ms */
+#define TAHO_PID_HOLD_MS 240U /* UMB-64: 3 ticks at the 80 ms reference period */
 
 /* Pulse-interval speed for the speed PID: pure (no mutex, no count/EMA window),
  * 0 after TAHO_PID_STALE_US without a pulse. Returns false and leaves *out
