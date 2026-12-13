@@ -343,10 +343,14 @@ static const struct gpio_dt_spec heartbeat_led =
 
 /* ─── RUN sub-state message ───────────────────────────────────────────────── */
 
+/* Control period of the current tick, for reporting tick counters as ms. */
+static int run_tick_ms = TS_REF_LOOP_MS;
+
+/* `stuck` is a tick count; $RUN reports it in ms (UMB-64). */
 static void send_run_state(int state, int stuck, float trn, int how_clr, int dif)
 {
 	wifi_cmd_printf("$RUN:%d,%d,%.1f,%d,%d\n",
-			state, stuck, (double)trn, how_clr, dif);
+			state, stuck * run_tick_ms, (double)trn, how_clr, dif);
 }
 
 static int steer_distance(int d)
@@ -1012,6 +1016,7 @@ static bool is_start_cancelled(uint64_t generation)
 
 static void control_step(const struct car_settings *c, int64_t now)
 {
+	run_tick_ms = ts_safe_loop_ms(c->loop_ms);
 	dbg_tick_begin();
 	blackbox_tick_begin();
 	check_battery_cutoff(c, now);

@@ -14,6 +14,7 @@ __pycache__/
 # Host test binaries
 tests/test_unit
 tests/test_maneuver
+tests/test_timescale
 tz_web_stall_param.md
 
 # u8g2 source (cloned separately — not tracked in this repo)
