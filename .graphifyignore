@@ -1,0 +1,26 @@
+# Build outputs and generated files
+build/
+build-*/
+esp8266/build/
+compile_commands.json
+graphify-out/
+# Third-party and vendored code
+modules/u8g2/
+# Binaries
+*.bin
+*.elf
+*.uf2
+*.hex
+*.map
+*.o
+*.a
+# Test binaries and logs
+tests/test_*
+!tests/test_*.c
+*.log
+# Vault internals
+docs/.obsidian/
+docs/templates/
+.superpowers/
+.claude/
+tasks/
