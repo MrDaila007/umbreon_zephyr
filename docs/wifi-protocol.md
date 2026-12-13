@@ -270,7 +270,7 @@ $RUN:<state>,<stuck_time>,<turns>,<how_clear>,<diff>
 | Field | Type | Description |
 |-------|------|-------------|
 | state | 0–6 | 0=CLEAR, 1=BLOCKED, 2=STUCK_WAIT, 3=REVERSE, 4=WRONG_DIR, 5=STALL, 6=SENSOR_RECOVERY |
-| stuck_time | int | Stuck counter (cycles, threshold at `STK` setting) |
+| stuck_time | int | Stuck counter (control ticks; the threshold is `STK` ms / `LMS`) |
 | turns | float | Integrated heading change (°), triggers wrong-dir at `WDD` |
 | how_clear | 0–2 | Number of front sensors detecting an obstacle |
 | diff | int | Steering decision value (after coefficient) |
@@ -502,8 +502,8 @@ Sensor distance units match `$SNS` output and current firmware constants
 | COE2 | Steering coefficient when front is blocked | 0.65 | 0..5 |  |
 | WDD | Wrong-direction heading threshold before long recovery maneuver | 120.0 | 1..360 | ° |
 | RCW | Race direction flag: `1` clockwise, `0` counter-clockwise | 1 | 0/1 | bool |
-| STK | Stuck counter threshold before short reverse escape | 8 | 0..1000 | ticks |
-| STL | Stall counter threshold for stall state reporting | 50 | 0..1000 | ticks |
+| STK | Time the front stays blocked before the short reverse escape (ms, independent of `LMS`) | 320 | 0..10000 | ms |
+| STL | Time the car stays below 0.1 m/s while a speed is commanded before the stall escape (ms, independent of `LMS`; `0` disables) | 2000 | 0..20000 | ms |
 | WDT | Wrong-direction detection source: `0` IMU heading (integrated yaw, threshold `WDD`), `1` side-sensor balance (threshold `WST`) | 0 | 0/1 | enum |
 | WMT | Wrong-direction maneuver: `0` long reverse (`LBM`/`LDM`/`LFS`/`LFM`), `1` burst turn (`BSM`/`BPS`/`BFS`/`BFM`) | 0 | 0/1 | enum |
 | WST | Side-sensor wrong-direction threshold (`WDT=1`); compared with the accumulated left/right balance, sign follows `RCW` | -20.0 | -10000..10000 |  |

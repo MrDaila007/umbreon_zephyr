@@ -196,7 +196,7 @@ config APP_RUN_CSV_TELEMETRY_DIVIDER
 	range 0 1000
 	default 5
 	help
-	  Send CSV telemetry once every N control-loop ticks while RUN/manual
+	  Send CSV telemetry once every N x 40 ms (time-based, independent of LMS) while RUN/manual
 	  driving is active. 0 disables periodic RUN CSV telemetry.
 
 config APP_CONTROL_INSTANT_TACHOMETER

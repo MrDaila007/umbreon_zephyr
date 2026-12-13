@@ -123,7 +123,7 @@ This affects wrong-direction detection (`WDD` threshold).
 
 ## Stuck Recovery
 
-- `STK` (default 8): control ticks before escape triggers (8 × `LMS`; 8 × 40 ms = 0.32 s)
+- `STK` (default 320 ms): time the front stays blocked before the escape triggers. Set in ms; it is converted with `ceil(STK / LMS)` ticks, so changing `LMS` does not change the time. `STL` (default 2000 ms, `0` = off) works the same for the stall escape. Before schema v15 both were tick counts (`STK 8`, `STL 50` at LMS 40); NVS values are converted once on load (ms = ticks × stored `LMS`)
 - Decrease for faster escape reaction, increase to avoid false triggers
 
 ## Track Learning

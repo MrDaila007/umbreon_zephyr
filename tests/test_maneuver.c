@@ -692,7 +692,7 @@ static void blackbox_hook_cases(void)
 static void debug_event_cases(void)
 {
 	reset();
-	config.stuck_thresh = 2;
+	config.stuck_thresh = 2 * config.loop_ms; /* ms: 2 ticks */
 	config.stall_thresh = 0;
 	config.wrong_detect_mode = WRONG_DETECT_IMU;
 	assert(control_request_start());
@@ -855,7 +855,8 @@ static void manual_telemetry_cases(void)
 		assert(esc > 0 && drv_enabled && manual_mode);
 	}
 	assert(mode_generation == gen); /* same-mode refresh does not bump */
-	assert(csv_lines() == 25 / CONFIG_APP_RUN_CSV_TELEMETRY_DIVIDER);
+	/* UMB-64: the CSV period is time-based (divider x 40 ms), 240 ms at 80 ms ticks */
+	assert(csv_lines() == 25 / ts_ms_to_ticks(CONFIG_APP_RUN_CSV_TELEMETRY_DIVIDER * 40, 80));
 	/* Timeout is still 500 ms after the last $DRV. */
 	fake_now_ms = last_drv + 499;
 	assert(manual_timeout_check() == 1 && esc > 0);

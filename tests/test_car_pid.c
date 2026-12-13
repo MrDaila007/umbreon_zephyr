@@ -242,7 +242,7 @@ static void spike_decay_case(void)
 }
 
 /* Sustained chatter (a pulse every 2 ms) from a stopped wheel: held for at
- * most TAHO_PID_HOLD_TICKS ticks, then the per-tick count reads high (the
+ * most TAHO_PID_HOLD_MS (120 ms) of ticks, then the per-tick count reads high (the
  * safe direction) and the ESC output drops to neutral instead of climbing. */
 static void chatter_case(void)
 {
@@ -334,7 +334,7 @@ static void relaunch_at_rest_case(void)
 #endif
 
 #if !CONFIG_APP_CONTROL_INSTANT_TACHOMETER
-/* Old path: one pulse in a tick gives 0.7 * (1/2 * pi * 0.06 / 0.08). */
+/* Old path: one pulse in a tick gives alpha(80 ms) * (1/2 * pi * 0.06 / 0.08). */
 static void count_ema_case(void)
 {
 	setup(0.3f);
@@ -344,7 +344,7 @@ static void count_ema_case(void)
 	car_pid_control();
 	struct car_pid_debug d;
 	car_pid_get_debug(&d);
-	float expect = 0.7f * (0.5f * (float)M_PI * 0.06f / 0.08f);
+	float expect = ts_ema_alpha(0.7f, 0.08f) * (0.5f * (float)M_PI * 0.06f / 0.08f);
 	assert(fabsf(d.filtered - expect) < 0.01f);
 	assert(pid_prev_cnt == taho_get_count());
 }

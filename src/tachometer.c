@@ -7,6 +7,7 @@
 
 #include "tachometer.h"
 #include "settings.h"
+#include "timescale.h"
 #include "fault_inject.h"
 
 #include <zephyr/kernel.h>
@@ -137,7 +138,9 @@ float taho_get_speed(void)
 		taho_speed_prev_ms = now_ms;
 		taho_speed_prev_count = cnt;
 
-		taho_speed_filtered = 0.7f * raw_speed + 0.3f * taho_speed_filtered;
+		float a = ts_ema_alpha(0.7f, dt);
+
+		taho_speed_filtered = a * raw_speed + (1.0f - a) * taho_speed_filtered;
 		if (taho_time_since_last_us() > 500000) {
 			taho_speed_filtered = 0.0f;
 		}

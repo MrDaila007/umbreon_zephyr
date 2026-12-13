@@ -8,6 +8,7 @@
 
 #include "control.h"
 #include "settings.h"
+#include "timescale.h"
 #include "car.h"
 #include "tachometer.h"
 #include "sensors.h"
@@ -240,6 +241,8 @@ enum run_substate {
 	RUN_SENSOR_RECOVERY = 6,
 };
 static int run_state;
+/* $RUN telemetry period (5 ticks at the 40 ms reference period). */
+#define RUN_STATE_TELEM_MS 200
 static int run_telem_div;
 static int run_csv_telem_div;
 
@@ -646,12 +649,13 @@ static void send_telemetry(int *s, int steer_val, float spd_target)
 			(double)imu_get_heading());
 }
 
-static bool should_send_run_csv(void)
+static bool should_send_run_csv(int loop_ms)
 {
 	if (CONFIG_APP_RUN_CSV_TELEMETRY_DIVIDER <= 0) {
 		return false;
 	}
-	if (++run_csv_telem_div >= CONFIG_APP_RUN_CSV_TELEMETRY_DIVIDER) {
+	if (++run_csv_telem_div >= ts_ms_to_ticks(CONFIG_APP_RUN_CSV_TELEMETRY_DIVIDER *
+						 TS_REF_LOOP_MS, loop_ms)) {
 		run_csv_telem_div = 0;
 		return true;
 	}
@@ -838,7 +842,7 @@ static void work(const struct car_settings *c)
 #endif
 
 	/* ── Telemetry ─────────────────────────────────────────────────────── */
-	if (should_send_run_csv()) {
+	if (should_send_run_csv(c->loop_ms)) {
 		send_telemetry(s, steer_cmd, spd);
 	}
 #if IS_ENABLED(CONFIG_APP_RUN_PROFILING)
@@ -859,7 +863,7 @@ static void work(const struct car_settings *c)
 	}
 	run_state = cur_state;
 
-	if (++run_telem_div >= 5) {
+	if (++run_telem_div >= ts_ms_to_ticks(RUN_STATE_TELEM_MS, c->loop_ms)) {
 		run_telem_div = 0;
 		send_run_state(cur_state, stuck_time, turns,
 			       how_clear, steer_cmd);
@@ -884,7 +888,7 @@ static void work(const struct car_settings *c)
 	} else {
 		stuck_time = 0;
 	}
-	if (stuck_time > c->stuck_thresh) {
+	if (ts_ticks_exceed_ms(stuck_time, c->stuck_thresh, c->loop_ms)) {
 		dbg_ev("STUCK", "fl=%d,fr=%d,ticks=%d", s[IDX_FRONT_LEFT], s[IDX_FRONT_RIGHT],
 		       stuck_time);
 		maneuver_start_back(c);
@@ -901,7 +905,7 @@ static void work(const struct car_settings *c)
 	} else {
 		stall_time = 0;
 	}
-	if (stall_time > c->stall_thresh) {
+	if (ts_ticks_exceed_ms(stall_time, c->stall_thresh, c->loop_ms)) {
 		dbg_ev("STALL", "spd=%.2f,tgt=%.2f", (double)measured_speed, (double)spd);
 		stall_time = 0;
 		maneuver_start_back(c);
@@ -919,7 +923,8 @@ static void work(const struct car_settings *c)
 	if (c->wrong_detect_mode == WRONG_DETECT_SENSOR) {
 		int left = steer_distance(s[IDX_LEFT]);
 		int right = steer_distance(s[IDX_RIGHT]);
-		turns_sensor += (float)(right - left) * speed / 1000.0f;
+		turns_sensor += (float)(right - left) * speed / 1000.0f *
+				ts_accum_scale(c->loop_ms);
 		turns_sensor = CLAMP(turns_sensor, -10000.0f, 80.0f);
 		if (c->race_cw) {
 			wrong_way = turns_sensor < c->wrong_sensor_thresh;
@@ -928,11 +933,13 @@ static void work(const struct car_settings *c)
 		}
 	} else {
 		turns += imu_get_yaw_rate() * (c->loop_ms / 1000.0f);
+		float decay = ts_decay_per_tick(0.97f, c->loop_ms);
+
 		if (c->race_cw && turns < 0.0f) {
-			turns *= 0.97f;
+			turns *= decay;
 		}
 		if (!c->race_cw && turns > 0.0f) {
-			turns *= 0.97f;
+			turns *= decay;
 		}
 		turns = CLAMP(turns, -200.0f, 200.0f);
 		wrong_way = c->race_cw ? (turns > c->wrong_dir_deg)
@@ -1054,7 +1061,7 @@ static void control_step(const struct car_settings *c, int64_t now)
 		guarded_steer(steer);
 		guarded_speed_ms(speed);
 		guarded_pid();
-		if (should_send_run_csv())
+		if (should_send_run_csv(c->loop_ms))
 			send_telemetry(distances, steer, speed);
 	} else {
 		/* Includes countdown: acquisition continues independently. */

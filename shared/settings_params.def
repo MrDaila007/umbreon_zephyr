@@ -167,14 +167,14 @@ SETTINGS_PARAM(RCW, race_cw, BOOL, 0, 1, 1, 1, 1, 1,
 	"Race CW", "Race CW", "",
 	"Race direction flag: `1` clockwise, `0` counter-clockwise",
 	"Направление трассы: включено = по часовой стрелке.")
-SETTINGS_PARAM(STK, stuck_thresh, INT, 0, 1000, 8, 1, 5, 1,
-	"Stuck Thr", "Stuck Thr", "ticks",
-	"Stuck counter threshold before short reverse escape",
-	"Порог счётчика застревания. При достижении — манёвр объезда.")
-SETTINGS_PARAM(STL, stall_thresh, INT, 0, 1000, 50, 1, 5, 1,
-	"Stall Thr", "Stall Thr", "ticks",
-	"Stall counter threshold for stall state reporting",
-	"Порог счётчика остановки ESC. При достижении — манёвр разблокировки.")
+SETTINGS_PARAM(STK, stuck_thresh, INT, 0, 10000, 320, 10, 100, 1,
+	"Stuck Thr", "Stuck Thr", "ms",
+	"Time the front stays blocked before the short reverse escape (ms, independent of `LMS`)",
+	"Время блокировки спереди до манёвра выезда назад (мс, не зависит от LMS).")
+SETTINGS_PARAM(STL, stall_thresh, INT, 0, 20000, 2000, 10, 100, 1,
+	"Stall Thr", "Stall Thr", "ms",
+	"Time the car stays below 0.1 m/s while a speed is commanded before the stall escape (ms, independent of `LMS`; `0` disables)",
+	"Время почти нулевой скорости при заданной скорости до манёвра разблокировки (мс, не зависит от LMS; 0 = выкл).")
 SETTINGS_PARAM(WDT, wrong_detect_mode, U8, 0, 1, 0, 1, 1, 1,
 	"Det Mode", "Wrong Detect", "enum",
 	"Wrong-direction detection source: `0` IMU heading (integrated yaw, threshold `WDD`), `1` side-sensor balance (threshold `WST`)",

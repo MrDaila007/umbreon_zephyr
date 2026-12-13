@@ -66,7 +66,7 @@ static void settings_valid_cases(void)
 	CHECK(settings_parse(&c, "KP=5000,KI=10000,KD=2000,SPD1=5,SPD2=0,KOP=80,KOM=5000,CKU=120"));
 	CHECK(settings_parse(&c, "RBC=-1000,RDC=0,RBM=5000,RDM=0,LBM=0,LDM=5000,LFS=2,LFM=5000"));
 	CHECK(settings_parse(
-	    &c, "BSM=5000,BPS=5000,BFS=5,BFM=5000,WST=-10000,WDD=360,SLW=20,STK=1000,STL=0"));
+	    &c, "BSM=5000,BPS=5000,BFS=5,BFM=5000,WST=-10000,WDD=360,SLW=20,STK=10000,STL=0"));
 }
 static void settings_menu_cases(void)
 {

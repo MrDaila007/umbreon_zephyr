@@ -7,6 +7,7 @@
 
 #include "settings.h"
 #include "tachometer.h"
+#include "timescale.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/flash.h>
@@ -28,7 +29,8 @@ LOG_MODULE_REGISTER(settings, LOG_LEVEL_INF);
 #define NVS_KEY_TRACK_DATA 3
 
 #define SETTINGS_MAGIC     0x554D4252  /* "UMBR" */
-#define SETTINGS_VERSION   14
+#define SETTINGS_VERSION   15
+#define SETTINGS_VERSION_V14 14
 #define SETTINGS_VERSION_V13 13
 #define SETTINGS_VERSION_V12 12
 #define SETTINGS_VERSION_V11 11
@@ -238,6 +240,23 @@ struct __attribute__((packed)) nvs_settings_v10 {
 static struct car_settings cfg;
 static K_MUTEX_DEFINE(cfg_mutex);
 
+/* UMB-64: STK/STL are ms (schema v15). Records of schema <= v14 hold control
+ * ticks; convert once with the LMS stored in the same record. The record
+ * stays old until the next $SAVE stamps v15, so the conversion never runs
+ * on an already converted value. Old firmware reading a v15 record would
+ * take ms as ticks (downgrade is out of scope). */
+#define STUCK_THRESH_MAX_MS 10000
+#define STALL_THRESH_MAX_MS 20000
+
+static void migrate_thresholds_ticks_to_ms(void)
+{
+	/* old range was 0..1000 ticks */
+	cfg.stuck_thresh = ts_migrate_ticks_to_ms(CLAMP(cfg.stuck_thresh, 0, 1000),
+						  cfg.loop_ms, STUCK_THRESH_MAX_MS);
+	cfg.stall_thresh = ts_migrate_ticks_to_ms(CLAMP(cfg.stall_thresh, 0, 1000),
+						  cfg.loop_ms, STALL_THRESH_MAX_MS);
+}
+
 /* ─── Defaults ────────────────────────────────────────────────────────────── */
 static void sanitize_cfg(void)
 {
@@ -261,8 +280,8 @@ static void sanitize_cfg(void)
 	cfg.encoder_holes = CLAMP(cfg.encoder_holes, 1, 2000);
 	cfg.loop_ms = CLAMP(cfg.loop_ms, 10, 1000);
 	cfg.kick_ms = CLAMP(cfg.kick_ms, 0, 5000);
-	cfg.stuck_thresh = CLAMP(cfg.stuck_thresh, 0, 1000);
-	cfg.stall_thresh = CLAMP(cfg.stall_thresh, 0, 1000);
+	cfg.stuck_thresh = CLAMP(cfg.stuck_thresh, 0, STUCK_THRESH_MAX_MS);
+	cfg.stall_thresh = CLAMP(cfg.stall_thresh, 0, STALL_THRESH_MAX_MS);
 	cfg.corner_kick_us = CLAMP(cfg.corner_kick_us, 0, 120);
 	cfg.reverse_brake_cmd = CLAMP(cfg.reverse_brake_cmd, -1000, 0);
 	cfg.reverse_drive_cmd = CLAMP(cfg.reverse_drive_cmd, -1000, 0);
@@ -669,8 +688,11 @@ bool settings_load(void)
 	}
 
 	k_mutex_lock(&cfg_mutex, K_FOREVER);
+	bool ticks_schema = s->version < SETTINGS_VERSION;
+
 	if (len == sizeof(struct nvs_settings) &&
-	    (s->version == SETTINGS_VERSION || s->version == SETTINGS_VERSION_V13)) {
+	    (s->version == SETTINGS_VERSION || s->version == SETTINGS_VERSION_V14 ||
+	     s->version == SETTINGS_VERSION_V13)) {
 		if (compute_checksum(s) != s->checksum) {
 			k_mutex_unlock(&cfg_mutex);
 			LOG_WRN("Settings checksum mismatch");
@@ -708,6 +730,10 @@ bool settings_load(void)
 		k_mutex_unlock(&cfg_mutex);
 		LOG_WRN("Settings version mismatch");
 		return false;
+	}
+	if (ticks_schema) {
+		migrate_thresholds_ticks_to_ms();
+		LOG_INF("Settings migrated: STK/STL ticks -> ms");
 	}
 	taho_set_glitch_filter_us((uint32_t)cfg.tach_glitch_filter_us);
 	k_mutex_unlock(&cfg_mutex);

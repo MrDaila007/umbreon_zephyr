@@ -182,6 +182,58 @@ static void servo_migration_cases(void)
 	CHECK(cfg.min_point == 150 && cfg.neutral_point == 150 && cfg.max_point == 150);
 	settings_reset();
 }
+/* UMB-64: STK/STL were ticks (schema <= 14), now ms. Migration: ms = ticks x
+ * stored LMS, once (a v15 record is never converted again), then clamped. */
+static void tick_to_ms_migration_cases(void)
+{
+	nvs_ready = true;
+	settings_reset();
+	struct nvs_settings old;
+	populate_nvs(&old);
+	old.version = 14;
+	old.loop_ms = 80;
+	old.stuck_thresh = 25;
+	old.stall_thresh = 50;
+	old.checksum = compute_checksum(&old);
+	store_record(&old, sizeof(old));
+	CHECK(settings_load());
+	CHECK(cfg.loop_ms == 80 && cfg.stuck_thresh == 2000 && cfg.stall_thresh == 4000);
+	old.loop_ms = 40;
+	old.stuck_thresh = 8;
+	old.stall_thresh = 50;
+	old.version = 13;
+	old.checksum = compute_checksum(&old);
+	store_record(&old, sizeof(old));
+	CHECK(settings_load());
+	CHECK(cfg.stuck_thresh == 320 && cfg.stall_thresh == 2000);
+	old.loop_ms = 1000;
+	old.stuck_thresh = 1000;
+	old.stall_thresh = 1000;
+	old.version = 14;
+	old.checksum = compute_checksum(&old);
+	store_record(&old, sizeof(old));
+	CHECK(settings_load());
+	CHECK(cfg.stuck_thresh == 10000 && cfg.stall_thresh == 20000);
+	CHECK(settings_validate(&cfg));
+	/* v10..v12 records carry ticks as well */
+	struct nvs_settings_v12 v12 = {.magic = SETTINGS_MAGIC, .version = 12,
+				       .loop_ms = 80, .stuck_thresh = 25, .stall_thresh = 50};
+	v12.checksum = compute_checksum_v12(&v12);
+	store_record(&v12, sizeof(v12));
+	CHECK(settings_load());
+	CHECK(cfg.stuck_thresh == 2000 && cfg.stall_thresh == 4000);
+	/* current schema: saved ms values load back unchanged (no second conversion) */
+	settings_reset();
+	CHECK(settings_apply("LMS=80,STK=1234,STL=3000"));
+	CHECK(settings_save());
+	CHECK(((const struct nvs_settings *)stored)->version == 15);
+	settings_reset();
+	CHECK(settings_load());
+	CHECK(cfg.loop_ms == 80 && cfg.stuck_thresh == 1234 && cfg.stall_thresh == 3000);
+	/* defaults equal the old default behaviour at LMS 40 */
+	settings_reset();
+	CHECK(cfg.loop_ms == 40 && cfg.stuck_thresh == 320 && cfg.stall_thresh == 2000);
+}
 static void *writer(void *arg)
 {
 	ARG_UNUSED(arg);
@@ -208,6 +260,7 @@ int main(void)
 	migration_cases();
 	servo_roundtrip_cases();
 	servo_migration_cases();
+	tick_to_ms_migration_cases();
 	settings_reset();
 	pthread_t w, r;
 	pthread_create(&w, NULL, writer, NULL);

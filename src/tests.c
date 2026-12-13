@@ -11,6 +11,7 @@
 
 #include "tests.h"
 #include "settings.h"
+#include "timescale.h"
 #include "car.h"
 #include "tachometer.h"
 #include "sensors.h"
@@ -48,7 +49,8 @@ static float pid_measure_step(const struct car_settings *cfg, uint32_t dc,
 	if (IS_ENABLED(CONFIG_APP_CONTROL_INSTANT_TACHOMETER)) {
 		if (taho_peek_pid_speed(&raw)) {
 			*implausible_ticks = 0;
-		} else if (*implausible_ticks < TAHO_PID_HOLD_TICKS) {
+		} else if (*implausible_ticks <
+			   (uint32_t)ts_ms_to_ticks(TAHO_PID_HOLD_MS, cfg->loop_ms)) {
 			(*implausible_ticks)++;
 			raw = prev_filtered; /* implausible: hold briefly */
 		} else {
@@ -60,7 +62,9 @@ static float pid_measure_step(const struct car_settings *cfg, uint32_t dc,
 		raw = (dc / (float)cfg->encoder_holes) *
 		      ((float)M_PI * cfg->wheel_diam_m) / dt;
 	}
-	filtered = 0.7f * raw + 0.3f * prev_filtered;
+	float a = ts_ema_alpha(0.7f, dt);
+
+	filtered = a * raw + (1.0f - a) * prev_filtered;
 	return taho_time_since_last_us() > stale_us ? 0.0f : filtered;
 }
 

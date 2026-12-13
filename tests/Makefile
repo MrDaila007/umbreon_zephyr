@@ -23,7 +23,7 @@ test: test-host test-ztest
 test_unit: test_unit.c zephyr_stubs.h test_runner.h
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
 
-PRODUCTION_TESTS := test_maneuver test_settings test_settings_table test_sensors test_sensing test_wifi_status test_debug_trace test_blackbox test_failsafe test_tests_guard test_fault_inject test_fault_inject_off test_line_rx test_wifi_cmd test_wifi_cmd_off test_car_pid test_car_pid_off test_vl53_driver
+PRODUCTION_TESTS := test_timescale test_maneuver test_settings test_settings_table test_sensors test_sensing test_wifi_status test_debug_trace test_blackbox test_failsafe test_tests_guard test_fault_inject test_fault_inject_off test_line_rx test_wifi_cmd test_wifi_cmd_off test_car_pid test_car_pid_off test_vl53_driver
 HOST_FAKE_FLAGS := -D_GNU_SOURCE -Ifakes -I../src -pthread -ffunction-sections -fdata-sections
 HOST_FAKE_LDFLAGS := -pthread -Wl,--gc-sections
 PRODUCTION_DEPS := $(wildcard ../src/*.c ../src/*.h fakes/*.h fakes/zephyr/*.h fakes/zephyr/*/*.h)

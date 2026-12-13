@@ -7,6 +7,7 @@
 #include "car.h"
 #include "settings.h"
 #include "tachometer.h"
+#include "timescale.h"
 #include "buzzer.h"
 
 #include <zephyr/kernel.h>
@@ -256,7 +257,8 @@ void car_pid_control(void)
 		 * advance the shared count/EMA window (control.c, tests.c). */
 		if (taho_peek_pid_speed(&raw_speed)) {
 			pid_implausible_ticks = 0;
-		} else if (pid_implausible_ticks < TAHO_PID_HOLD_TICKS) {
+		} else if (pid_implausible_ticks <
+			   (uint32_t)ts_ms_to_ticks(TAHO_PID_HOLD_MS, c.loop_ms)) {
 			/* Implausible (>10 m/s EMI double pulse): hold briefly. */
 			pid_implausible_ticks++;
 			raw_speed = pid_filtered;
@@ -273,7 +275,9 @@ void car_pid_control(void)
 	}
 
 	/* EMA filter (0.7 = responsive, 0.3 = smooth) */
-	pid_filtered = 0.7f * raw_speed + 0.3f * pid_filtered;
+	float a = ts_ema_alpha(0.7f, dt);
+
+	pid_filtered = a * raw_speed + (1.0f - a) * pid_filtered;
 	/* On-path: 1 s window (a 500 ms one zeroes <0.19 m/s again). */
 	uint32_t since_pulse_us = taho_time_since_last_us();
 	if (since_pulse_us >
