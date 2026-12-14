@@ -707,3 +707,18 @@ void test_heal_requires_the_soak_to_pass(void)
     TEST_ASSERT_EQUAL_INT(OTA_HEAL_WAIT, ota_heal_next(ota_validate_poll(&st, true, true, 4000, 5000, 60000)));
     TEST_ASSERT_EQUAL_INT(OTA_HEAL_COMMIT_VALID, ota_heal_next(ota_validate_poll(&st, true, true, 9000, 5000, 60000)));
 }
+
+void test_retry_is_bounded_and_logging_rate_limited(void)
+{
+    unsigned fails = 0;
+    bool log_now;
+    int logs = 0;
+    for (int i = 1; i <= 9; i++) {
+        TEST_ASSERT_FALSE(ota_retry_failed(&fails, 10, &log_now));
+        if (log_now) logs++;
+    }
+    TEST_ASSERT_EQUAL_INT(1, logs);                         /* only the first failure logged */
+    TEST_ASSERT_TRUE(ota_retry_failed(&fails, 10, &log_now)); /* 10th: exhausted */
+    TEST_ASSERT_TRUE(log_now);                              /* and logged once more */
+    TEST_ASSERT_EQUAL_UINT(10, fails);
+}

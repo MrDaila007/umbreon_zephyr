@@ -278,3 +278,10 @@ typedef enum {
 } ota_heal_action_t;
 
 ota_heal_action_t ota_heal_next(ota_validate_result_t validate);
+
+/* Bounded retry of a failing persistent write (marking an image valid). Call
+ * once per failure; returns true when `max` failures were reached (caller
+ * restarts, or gives up, so the boot is counted and rollback stays possible).
+ * `*log_now` is set only for the first failure and at exhaustion, so the log
+ * is rate-limited instead of repeating every retry. */
+bool ota_retry_failed(unsigned *fails, unsigned max, bool *log_now);

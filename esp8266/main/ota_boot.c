@@ -331,16 +331,26 @@ static void validate_task(void *arg)
 {
     (void)arg;
     ota_validate_state_t st = { 0 };
+    unsigned fails = 0;
+    bool log_now;
     for (;;) {
         uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
         ota_validate_result_t r = ota_validate_poll(&st, wifi_manager_is_up(),
             http_server_is_listening(), now, OTA_VALIDATE_SOAK_MS, OTA_VALIDATE_TIMEOUT_MS);
         if (s_heal) {
             ota_heal_action_t h = ota_heal_next(r);
-            if (h == OTA_HEAL_COMMIT_VALID && commit_valid()) {
-                ws_announce("# OTA: state repaired");
-                vTaskDelete(NULL);
-                return;
+            if (h == OTA_HEAL_COMMIT_VALID) {
+                if (commit_valid()) {
+                    ws_announce("# OTA: state repaired");
+                    vTaskDelete(NULL);
+                    return;
+                }
+                if (ota_retry_failed(&fails, OTA_VALIDATE_STORE_RETRIES, &log_now)) {
+                    ESP_LOGE(TAG, "self-heal: cannot write the OTA record, giving up");
+                    vTaskDelete(NULL);
+                    return;
+                }
+                if (log_now) ESP_LOGE(TAG, "self-heal: cannot write the OTA record, retrying");
             }
             if (h == OTA_HEAL_GIVE_UP) {
                 ESP_LOGE(TAG, "self-heal: validation did not pass, OTA stays disabled");
@@ -355,7 +365,14 @@ static void validate_task(void *arg)
                 vTaskDelete(NULL);
                 return;
             }
-            ESP_LOGE(TAG, "cannot mark image valid");
+            /* bounded: after OTA_VALIDATE_STORE_RETRIES failures restart, so this boot
+             * is counted and rollback stays possible (instead of retrying forever
+             * with uploads stuck at 409) */
+            bool exhausted = ota_retry_failed(&fails, OTA_VALIDATE_STORE_RETRIES, &log_now);
+            if (log_now) ESP_LOGE(TAG, "cannot mark image valid (%u)", fails);
+            if (exhausted) {
+                esp_restart();
+            }
         } else if (r == OTA_VALIDATE_TIMEOUT) {
             esp_restart(); /* counts as a failed boot of the pending image */
         }

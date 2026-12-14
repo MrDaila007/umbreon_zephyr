@@ -117,6 +117,7 @@ extern void test_verdict_replayed_headers_with_a_different_body_is_rejected(void
 extern void test_heal_requires_the_soak_to_pass(void);
 extern void test_lkg_parse_drops_bad_records(void);
 extern void test_rec_parse_accepts_only_the_current_layout(void);
+extern void test_retry_is_bounded_and_logging_rate_limited(void);
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -244,5 +245,6 @@ int main(void)
     RUN_TEST(test_heal_requires_the_soak_to_pass);
     RUN_TEST(test_lkg_parse_drops_bad_records);
     RUN_TEST(test_rec_parse_accepts_only_the_current_layout);
+    RUN_TEST(test_retry_is_bounded_and_logging_rate_limited);
     return UNITY_END();
 }

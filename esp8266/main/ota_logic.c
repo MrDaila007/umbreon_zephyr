@@ -429,3 +429,11 @@ bool ota_stop_due(ota_stop_timer_t *t, uint32_t now_ms, uint32_t period_ms)
     }
     return false;
 }
+
+bool ota_retry_failed(unsigned *fails, unsigned max, bool *log_now)
+{
+    (*fails)++;
+    bool exhausted = *fails >= max;
+    *log_now = (*fails == 1) || exhausted;
+    return exhausted;
+}
