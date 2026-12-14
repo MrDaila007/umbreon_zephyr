@@ -219,16 +219,53 @@ bool ota_auth_ok(ota_sha256_fn sha, const char *key, const uint8_t image_sha[OTA
 
 /* ── Boot state machine ───────────────────────────────────────────────────── */
 
-ota_boot_rec_t ota_boot_pending(uint32_t target_offset)
+ota_boot_rec_t ota_boot_pending(uint32_t target_offset, uint32_t image_len,
+                                const uint8_t *image_sha)
 {
-    ota_boot_rec_t r = { .state = OTA_STATE_PENDING, .attempts = 0, .target_offset = target_offset };
+    ota_boot_rec_t r;
+    memset(&r, 0, sizeof(r));
+    r.state = OTA_STATE_PENDING;
+    r.target_offset = target_offset;
+    r.image_len = image_len;
+    if (image_sha != NULL) {
+        memcpy(r.image_sha, image_sha, OTA_SHA256_LEN);
+    }
     return r;
 }
 
 ota_boot_rec_t ota_boot_valid(void)
 {
-    ota_boot_rec_t r = { .state = OTA_STATE_VALID, .attempts = 0, .target_offset = 0 };
+    ota_boot_rec_t r;
+    memset(&r, 0, sizeof(r));
+    r.state = OTA_STATE_VALID;
     return r;
+}
+
+ota_lkg_rec_t ota_lkg_from_pending(const ota_boot_rec_t *pending)
+{
+    ota_lkg_rec_t l;
+    memset(&l, 0, sizeof(l));
+    l.offset = pending->target_offset;
+    l.length = pending->image_len;
+    memcpy(l.sha, pending->image_sha, OTA_SHA256_LEN);
+    return l;
+}
+
+bool ota_lkg_matches(const ota_lkg_rec_t *lkg, bool has_lkg, uint32_t slot_offset,
+                     const uint8_t computed_sha[OTA_SHA256_LEN])
+{
+    return has_lkg && lkg->length > 0 && lkg->offset == slot_offset &&
+           ota_sha_equal(lkg->sha, computed_sha);
+}
+
+ota_gate_t ota_upload_gate(ota_sha256_fn sha, const char *key, const ota_request_t *rq,
+                           bool running_is_pending, bool busy)
+{
+    if (!ota_key_usable(key)) return OTA_GATE_DISABLED;
+    if (!ota_auth_ok(sha, key, rq->sha, rq->auth)) return OTA_GATE_BAD_AUTH;
+    if (running_is_pending) return OTA_GATE_PENDING;
+    if (busy) return OTA_GATE_BUSY;
+    return OTA_GATE_OK;
 }
 
 ota_boot_action_t ota_boot_decide(const ota_boot_rec_t *in, uint32_t running_offset,

@@ -88,7 +88,43 @@ typedef struct {
     uint8_t  state;          /* OTA_STATE_* */
     uint8_t  attempts;       /* pending boots seen so far */
     uint32_t target_offset;  /* flash offset of the slot written by the OTA */
+    uint32_t image_len;      /* length of the uploaded image (PENDING only) */
+    uint8_t  image_sha[OTA_SHA256_LEN]; /* its SHA-256 (PENDING only) */
 } ota_boot_rec_t;
+
+/* Last-known-good record (NVS "ota"/"lkg"): the one slot a rollback may boot.
+ * Rollback only happens when that slot still hashes (over `length` bytes) to
+ * `sha`; anything else in the other slot (aborted or replayed uploads, which
+ * keep a valid magic byte) is never booted. */
+typedef struct {
+    uint32_t offset;
+    uint32_t length;
+    uint8_t  sha[OTA_SHA256_LEN];
+} ota_lkg_rec_t;
+
+/* The slot of a PENDING record, as a last-known-good record once it validated. */
+ota_lkg_rec_t ota_lkg_from_pending(const ota_boot_rec_t *pending);
+
+/* True only with a stored record for exactly this slot whose digest equals the
+ * freshly computed one. */
+bool ota_lkg_matches(const ota_lkg_rec_t *lkg, bool has_lkg, uint32_t slot_offset,
+                     const uint8_t computed_sha[OTA_SHA256_LEN]);
+
+/* ── Upload gate ────────────────────────────────────────────────────────────
+ * Evaluated right after parsing, BEFORE any state change (stop flag, partition
+ * lookup, esp_ota_begin which erases flash). The pre-auth HMAC covers the
+ * X-SHA256 header value; the body is bound to it by the end-of-upload digest
+ * comparison. Order: key, auth, pending, busy. */
+typedef enum {
+    OTA_GATE_OK = 0,
+    OTA_GATE_DISABLED,   /* 403: no usable key */
+    OTA_GATE_BAD_AUTH,   /* 403 */
+    OTA_GATE_PENDING,    /* 409: running image not validated yet (only good slot) */
+    OTA_GATE_BUSY,       /* 409: another upload running */
+} ota_gate_t;
+
+ota_gate_t ota_upload_gate(ota_sha256_fn sha, const char *key, const ota_request_t *rq,
+                           bool running_is_pending, bool busy);
 
 typedef enum {
     OTA_BOOT_RUN = 0,          /* nothing pending: run normally */
@@ -106,7 +142,8 @@ ota_boot_action_t ota_boot_decide(const ota_boot_rec_t *in, uint32_t running_off
                                   bool prev_slot_ok, uint8_t max_attempts,
                                   ota_boot_rec_t *out);
 
-ota_boot_rec_t ota_boot_pending(uint32_t target_offset);
+ota_boot_rec_t ota_boot_pending(uint32_t target_offset, uint32_t image_len,
+                                const uint8_t *image_sha /* may be NULL */);
 ota_boot_rec_t ota_boot_valid(void);
 
 /* ── Self-validation poll ───────────────────────────────────────────────────

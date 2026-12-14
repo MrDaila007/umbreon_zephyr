@@ -104,7 +104,7 @@ bool ota_boot_is_pending(void)
 
 esp_err_t ota_boot_set_pending(const esp_partition_t *target)
 {
-    ota_boot_rec_t rec = ota_boot_pending(target->address);
+    ota_boot_rec_t rec = ota_boot_pending(target->address, 0, NULL);
     return store_record(&rec);
 }
 

@@ -98,6 +98,12 @@ extern void test_hmac_known_vectors(void);
 extern void test_auth_accepts_correct_hmac_only(void);
 extern void test_auth_disabled_for_unusable_key(void);
 extern void test_key_usable(void);
+extern void test_gate_ok_and_order(void);
+extern void test_gate_rejects_garbage_auth_before_any_state_change(void);
+extern void test_replayed_headers_with_wrong_body_pass_gate_but_fail_digest(void);
+extern void test_lkg_rollback_needs_matching_record(void);
+extern void test_rollback_refused_keeps_pending_image_running(void);
+extern void test_aborted_upload_leaves_no_pending_record(void);
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -206,5 +212,11 @@ int main(void)
     RUN_TEST(test_auth_accepts_correct_hmac_only);
     RUN_TEST(test_auth_disabled_for_unusable_key);
     RUN_TEST(test_key_usable);
+    RUN_TEST(test_gate_ok_and_order);
+    RUN_TEST(test_gate_rejects_garbage_auth_before_any_state_change);
+    RUN_TEST(test_replayed_headers_with_wrong_body_pass_gate_but_fail_digest);
+    RUN_TEST(test_lkg_rollback_needs_matching_record);
+    RUN_TEST(test_rollback_refused_keeps_pending_image_running);
+    RUN_TEST(test_aborted_upload_leaves_no_pending_record);
     return UNITY_END();
 }
