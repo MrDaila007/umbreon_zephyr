@@ -15,23 +15,27 @@
  *   4. Mute UART0: Zephyr UART log backend deactivated (after a short flush)
  *      and the printk hook replaced by a sink. Nothing else writes UART0
  *      (the mirror is off while suspended; the debug thread is us).
- *   5. "$ESPFLASH:READY\n" via poll_out, then both UARTs switch to
- *      interrupt-driven mode with one SPSC ring per direction.
- *   6. Poll every 50 ms: traffic bookkeeping and esp_session_check().
+ *   5. "$ESPFLASH:READY\n" via poll_out, then both UARTs get an RX interrupt
+ *      feeding one SPSC ring per direction (src/bridge_ring.c).
+ *   6. The same thread pumps the rings into the opposite UART's TX FIFO
+ *      (uart_fifo_fill), does the traffic bookkeeping and esp_session_check().
  *   7. Exit: IRQs off, esp_reset(), wifi_cmd resumed, logs/printk restored,
  *      control unlocked, "$ESPFLASH:DONE,..." on UART0.
  *
  * Context / ownership
- *   - uart0_isr()/uart1_isr(): ISR context, same IRQ priority class, never
- *     block. Each ring has exactly one producer ISR and one consumer ISR
- *     (host->esp: UART0 RX ISR -> UART1 TX ISR; esp->host: UART1 RX ISR ->
- *     UART0 TX ISR); indices are volatile, data is published before head.
+ *   - uart0_isr()/uart1_isr(): ISR context, RX only; each is the sole producer
+ *     of one ring and only signals bridge_wake (k_sem_give). They never touch
+ *     the other UART: pl011_irq_tx_enable() runs the callback synchronously in
+ *     a loop under a spinlock, so kicking TX from the other UART's ISR would
+ *     nest ISRs with interrupts locked for ~1-3 ms. TX interrupts stay off.
+ *   - The bridge (debug_uart_cmd) thread is the sole consumer of both rings and
+ *     the only writer of both TX FIFOs (uart_fifo_fill; 1 ms retry when a
+ *     32-byte FIFO is full, 2.8 ms of line time). It is preemptible by the
+ *     control thread; the rings absorb that.
  *   - Rings are 2048 bytes each (~178 ms of line time at 115200 8N1). Both
- *     links run at the same baud, so the rings only absorb ISR jitter; a full
- *     ring drops the byte and counts it (reported in DONE as drop=N).
- *   - A lost wake-up (consumer ISR disabling TX while the producer ISR just
- *     queued a byte) is closed by re-checking the ring after tx_disable.
- *   - The thread only reads the byte counters and the session timers.
+ *     links run at the same baud, so a ring only absorbs scheduling jitter; a
+ *     full ring drops the byte and counts it (reported in DONE as drop=N).
+ *   - ISR-visible state: ring head/tail, byte counters, bridge_wake.
  * A reboot of the RP during a session leaves the ESP in its bootloader: send
  * $ESPRST (or power-cycle) afterwards.
  */
@@ -39,6 +43,7 @@
 #include "esp_flash_bridge.h"
 #include "esp_ctl.h"
 #include "esp_ctl_logic.h"
+#include "bridge_ring.h"
 #include "control.h"
 #include "wifi_cmd.h"
 
@@ -60,44 +65,23 @@ LOG_MODULE_REGISTER(esp_bridge, LOG_LEVEL_INF);
 
 #define BRIDGE_RING_SIZE 2048 /* power of two */
 #define BRIDGE_POLL_MS 50
+#define BRIDGE_PUMP_MS 1 /* retry period while a TX FIFO is full */
 #define BRIDGE_LOG_FLUSH_MS 100
+#define BRIDGE_FLUSH_MAX_MS 200 /* bounded final ring flush */
 
-struct br_ring {
-	uint8_t buf[BRIDGE_RING_SIZE];
-	volatile uint16_t head; /* producer ISR */
-	volatile uint16_t tail; /* consumer ISR */
-};
-
-static struct br_ring ring_h2e; /* host (UART0) -> ESP (UART1) */
-static struct br_ring ring_e2h; /* ESP (UART1) -> host (UART0) */
+static uint8_t h2e_store[BRIDGE_RING_SIZE];
+static uint8_t e2h_store[BRIDGE_RING_SIZE];
+static struct bridge_ring ring_h2e; /* host (UART0) -> ESP (UART1) */
+static struct bridge_ring ring_e2h; /* ESP (UART1) -> host (UART0) */
 static volatile uint32_t bytes_h2e;
 static volatile uint32_t bytes_e2h;
-static volatile uint32_t drops;
+static K_SEM_DEFINE(bridge_wake, 0, 1);
 
 static const struct device *const host_dev = DEVICE_DT_GET(DT_NODELABEL(uart0));
 static const struct device *const esp_dev = DEVICE_DT_GET(DT_NODELABEL(uart1));
 
-static bool ring_put(struct br_ring *r, uint8_t c)
-{
-	uint16_t next = (r->head + 1) & (BRIDGE_RING_SIZE - 1);
-
-	if (next == r->tail) {
-		drops++;
-		return false;
-	}
-	r->buf[r->head] = c;
-	compiler_barrier(); /* publish data before head */
-	r->head = next;
-	return true;
-}
-
-static bool ring_empty(const struct br_ring *r)
-{
-	return r->head == r->tail;
-}
-
-/* Move one UART's RX FIFO into ring. Returns bytes moved. */
-static uint32_t pump_rx(const struct device *dev, struct br_ring *r)
+/* ISR: move one UART's RX FIFO into its ring. Returns bytes moved. */
+static uint32_t pump_rx(const struct device *dev, struct bridge_ring *r)
 {
 	uint8_t tmp[16];
 	uint32_t total = 0;
@@ -109,34 +93,34 @@ static uint32_t pump_rx(const struct device *dev, struct br_ring *r)
 			break;
 		}
 		for (int i = 0; i < n; i++) {
-			(void)ring_put(r, tmp[i]);
+			(void)bridge_ring_put(r, tmp[i]);
 		}
 		total += (uint32_t)n;
 	}
 	return total;
 }
 
-/* Feed ring into one UART's TX FIFO; disable the TX IRQ once drained. */
-static void pump_tx(const struct device *dev, struct br_ring *r)
+/* Thread: move as much of ring as the UART TX FIFO accepts right now. The TX
+ * interrupt is never enabled: pl011_irq_tx_enable() runs the callback
+ * synchronously (looping, under a spinlock) and calling it from the other
+ * UART's ISR would nest ISRs with interrupts locked for milliseconds. */
+static void pump_tx(const struct device *dev, struct bridge_ring *r)
 {
-	uint16_t t = r->tail;
-	uint16_t h = r->head;
+	uint16_t len;
+	const uint8_t *p = bridge_ring_peek(r, &len);
 
-	if (t != h) {
-		uint16_t len = (h > t) ? (h - t) : (BRIDGE_RING_SIZE - t);
-		int sent = uart_fifo_fill(dev, &r->buf[t], len);
+	while (len > 0) {
+		int sent = uart_fifo_fill(dev, p, len);
 
-		if (sent > 0) {
-			r->tail = (t + sent) & (BRIDGE_RING_SIZE - 1);
+		if (sent <= 0) {
+			return; /* FIFO full: retry next loop */
 		}
-		return;
-	}
-	uart_irq_tx_disable(dev);
-	if (!ring_empty(r)) { /* producer ISR slipped a byte in meanwhile */
-		uart_irq_tx_enable(dev);
+		bridge_ring_pop(r, (uint16_t)sent);
+		p = bridge_ring_peek(r, &len);
 	}
 }
 
+/* RX-only ISRs (UART0 RX / UART1 RX): they never touch the other UART. */
 static void uart0_isr(const struct device *dev, void *user_data)
 {
 	ARG_UNUSED(user_data);
@@ -147,10 +131,7 @@ static void uart0_isr(const struct device *dev, void *user_data)
 
 	if (n > 0) {
 		bytes_h2e += n;
-		uart_irq_tx_enable(esp_dev);
-	}
-	if (uart_irq_tx_ready(dev)) {
-		pump_tx(dev, &ring_e2h);
+		k_sem_give(&bridge_wake);
 	}
 }
 
@@ -164,10 +145,7 @@ static void uart1_isr(const struct device *dev, void *user_data)
 
 	if (n > 0) {
 		bytes_e2h += n;
-		uart_irq_tx_enable(host_dev);
-	}
-	if (uart_irq_tx_ready(dev)) {
-		pump_tx(dev, &ring_h2e);
+		k_sem_give(&bridge_wake);
 	}
 }
 
@@ -237,9 +215,10 @@ static void drain_rx_fifo(const struct device *dev)
 
 static void bridge_start_irq(void)
 {
-	ring_h2e.head = ring_h2e.tail = 0;
-	ring_e2h.head = ring_e2h.tail = 0;
-	bytes_h2e = bytes_e2h = drops = 0;
+	bridge_ring_init(&ring_h2e, h2e_store, sizeof(h2e_store));
+	bridge_ring_init(&ring_e2h, e2h_store, sizeof(e2h_store));
+	bytes_h2e = bytes_e2h = 0;
+	k_sem_reset(&bridge_wake);
 	drain_rx_fifo(host_dev); /* stray CR/LF after the command, ESP ROM banner */
 	drain_rx_fifo(esp_dev);
 
@@ -252,9 +231,7 @@ static void bridge_start_irq(void)
 static void bridge_stop_irq(void)
 {
 	uart_irq_rx_disable(host_dev);
-	uart_irq_tx_disable(host_dev);
 	uart_irq_rx_disable(esp_dev);
-	uart_irq_tx_disable(esp_dev);
 	uart_irq_callback_user_data_set(host_dev, NULL, NULL);
 	uart_irq_callback_user_data_set(esp_dev, NULL, NULL);
 }
@@ -268,7 +245,13 @@ static void run_session(enum esp_session_verdict *why, uint32_t *h2e, uint32_t *
 
 	esp_session_start(&s, k_uptime_get_32());
 	do {
-		k_msleep(BRIDGE_POLL_MS);
+		pump_tx(esp_dev, &ring_h2e);
+		pump_tx(host_dev, &ring_e2h);
+		if (bridge_ring_empty(&ring_h2e) && bridge_ring_empty(&ring_e2h)) {
+			(void)k_sem_take(&bridge_wake, K_MSEC(BRIDGE_POLL_MS));
+		} else {
+			k_msleep(BRIDGE_PUMP_MS); /* a TX FIFO is full */
+		}
 		uint32_t now = k_uptime_get_32();
 		uint32_t a = bytes_h2e;
 		uint32_t b = bytes_e2h;
@@ -281,10 +264,20 @@ static void run_session(enum esp_session_verdict *why, uint32_t *h2e, uint32_t *
 		v = esp_session_check(&s, now);
 	} while (v == ESP_SESSION_CONTINUE);
 
+	/* Deliver what is still queued (the ESP's last reply), bounded. */
+	uint32_t flush_end = k_uptime_get_32() + BRIDGE_FLUSH_MAX_MS;
+
+	while ((!bridge_ring_empty(&ring_h2e) || !bridge_ring_empty(&ring_e2h)) &&
+	       (int32_t)(flush_end - k_uptime_get_32()) > 0) {
+		pump_tx(esp_dev, &ring_h2e);
+		pump_tx(host_dev, &ring_e2h);
+		k_msleep(BRIDGE_PUMP_MS);
+	}
+
 	*why = v;
 	*h2e = bytes_h2e;
 	*e2h = bytes_e2h;
-	*drp = drops;
+	*drp = ring_h2e.drops + ring_e2h.drops;
 }
 
 static void cmd_espflash(void)

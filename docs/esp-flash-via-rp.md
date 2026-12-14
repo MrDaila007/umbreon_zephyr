@@ -129,8 +129,11 @@ commands.
   ISR is detached; the Zephyr UART log backend is deactivated after a 100 ms
   flush and the `printk` hook points to a sink, so UART0 carries only the
   esptool stream. All are restored at the end.
-- Buffers: 2 x 2048 byte SPSC rings, UART ISRs on both ports (no polling), at
-  equal baud rates the rings only absorb jitter; overflow is counted (`drop=`).
+- Buffers: 2 x 2048 byte SPSC rings. UART RX interrupts (ISR context, RX
+  only, they just fill a ring and signal a semaphore) feed them; the UART0
+  command thread is the only writer of both TX FIFOs (no TX interrupts, no
+  ISR-to-ISR calls). At equal baud rates the rings only absorb scheduling
+  jitter; overflow is counted (`drop=`).
 
 The 45 s idle timeout is **unmeasured**: esptool's erase (FLASH_BEGIN) and
 flash writes can leave the line silent for several seconds (esptool allows

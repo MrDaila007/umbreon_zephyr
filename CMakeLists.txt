@@ -149,4 +149,4 @@ target_sources(app PRIVATE
 target_sources_ifdef(CONFIG_APP_FAULT_INJECTION app PRIVATE src/fault_inject.c)
 
 # Bench-only ESP8266 flash bridge ($ESPFLASH/$ESPRST over UART0). Never in race.
-target_sources_ifdef(CONFIG_APP_ESP_FLASH_BRIDGE app PRIVATE src/esp_flash_bridge.c)
+target_sources_ifdef(CONFIG_APP_ESP_FLASH_BRIDGE app PRIVATE src/esp_flash_bridge.c src/bridge_ring.c)
