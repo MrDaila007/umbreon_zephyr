@@ -41,9 +41,10 @@ after one initial serial flash. Image: `build/umbreon_esp_web.bin` (about
     legitimate upload can fail with `403` and has to be retried. Issuing is
     rate-limited globally to one nonce per second (`429`, `Retry-After: 1`), so a
     flood cannot keep replacing it, and the replace semantics mean nobody can hold
-    the only nonce for its 30 s. The tool retries a `429`. A client that fetches
-    exactly once per second can still annoy; that is a nuisance, not a way to
-    flash. The nonce itself is SHA-256 over three RNG reads, the tick counter and
+    the only nonce for its 30 s. The tool retries a `429`. The limiter reduces
+    nonce flooding but does not remove it: an attacker on the AP who polls once
+    per second can still make legitimate uploads fail and force retries. This is
+    denial of service only, never a way to flash. The nonce itself is SHA-256 over three RNG reads, the tick counter and
     the previous nonce, truncated to 16 bytes.
   - The key is compiled into the firmware image, so a flash dump reveals it
     (physical access is out of scope). The key is never logged or sent.
@@ -235,6 +236,24 @@ SDK 3.4 has no application rollback, so the bridge implements it
   Staying on a pending image is deliberately preferred to booting unverified
   bytes (a brick). Recovery is then over serial.
 - A pending record for another slot (e.g. after a serial flash) is ignored.
+- **Accepted fail-closed limit:** a corrupt or unreadable boot record combined
+  with an image that crashes before it passes its soak leaves no counter and no
+  rollback (self-heal needs the soak to pass first). The result can be a boot loop
+  that only a serial flash (full `make flash`, plus an NVS erase if needed)
+  recovers. Booting an unverified slot instead was judged worse.
+- **WiFi that never comes up.** The soak needs `wifi_manager_is_up()`. In our
+  `wifi_manager`, AP mode counts as up: it is set when the AP starts, and
+  `CFG_MODE_STA` falls back to the AP after both STA attempts time out, so a
+  pending image with unreachable STA networks still validates through the AP. It
+  is only "never up" if WiFi init itself fails (that aborts and resets, a counted
+  boot) or if an established STA link drops and is not restored within 120 s (there
+  is no AP fallback after the initial connection): the validation timeout then
+  restarts the chip, and after 3 such boots the image rolls back.
+- If the boot-time attempt-counter write fails (NVS not writable), exhausted
+  validation write retries do not restart (a restart would loop without ever
+  rolling back); the image stays up. The 30 s power-boot refund is skipped when
+  a rollback was refused or its switch failed, and when the attempts were already
+  at the maximum at boot, so a needed rollback retry is not delayed by a boot.
 - Not covered: an image that crashes before `app_main` (so before
   `ota_boot_init` can count anything) is only protected by the bootloader's own
   header/checksum checks; a crash loop there needs the FTDI. Software hangs after
