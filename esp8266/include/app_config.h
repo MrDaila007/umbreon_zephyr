@@ -48,6 +48,7 @@
 #define OTA_VALIDATE_SOAK_MS    10000  /* WiFi + HTTP must hold this long     */
 #define OTA_VALIDATE_TIMEOUT_MS 120000 /* else reboot (counts as a failed boot) */
 #define OTA_VALIDATE_POLL_MS    500
+#define OTA_POWER_REFUND_MS     30000  /* power-type boot staying up this long is not a failed boot */
 #define OTA_VALIDATE_STORE_RETRIES 10  /* failed NVS writes before the boot is given up */
 #define OTA_STOP_REASSERT_MS    1000   /* $STOP repeat interval during an upload */
 

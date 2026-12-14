@@ -193,7 +193,7 @@ void test_ota_first_byte_and_sha_equal(void)
 void test_boot_valid_runs_normally(void)
 {
     ota_boot_rec_t in = ota_boot_valid(), out;
-    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN, ota_boot_decide(&in, SLOT0, true, 3, &out));
+    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN, ota_boot_decide(&in, SLOT0, 3, &out));
     TEST_ASSERT_EQUAL_UINT8(OTA_STATE_VALID, out.state);
     TEST_ASSERT_EQUAL_UINT8(0, out.attempts);
 }
@@ -202,32 +202,73 @@ void test_boot_pending_counts_attempts_then_rolls_back(void)
 {
     ota_boot_rec_t rec = ota_boot_pending(SLOT1, 0, NULL), out;
     for (int i = 1; i <= 3; i++) {
-        TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN_PENDING, ota_boot_decide(&rec, SLOT1, true, 3, &out));
+        TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN_PENDING, ota_boot_decide(&rec, SLOT1, 3, &out));
         TEST_ASSERT_EQUAL_UINT8(OTA_STATE_PENDING, out.state);
         TEST_ASSERT_EQUAL_UINT8(i, out.attempts);
         TEST_ASSERT_EQUAL_UINT32(SLOT1, out.target_offset);
         rec = out;
     }
     /* fourth pending boot: attempts exhausted; the record is NOT touched here */
-    TEST_ASSERT_EQUAL_INT(OTA_BOOT_ROLLBACK, ota_boot_decide(&rec, SLOT1, true, 3, &out));
+    TEST_ASSERT_EQUAL_INT(OTA_BOOT_ROLLBACK, ota_boot_decide(&rec, SLOT1, 3, &out));
     TEST_ASSERT_EQUAL_UINT8(OTA_STATE_PENDING, out.state);
     TEST_ASSERT_EQUAL_UINT8(3, out.attempts);
     TEST_ASSERT_EQUAL_UINT32(SLOT1, out.target_offset);
 }
 
-void test_boot_power_on_resets_are_not_counted(void)
+void test_every_boot_of_a_pending_image_is_counted_at_start(void)
 {
+    /* even after a power-type reset: a bad image that browns out the rail loops
+     * through 3 counted boots and then rolls back */
     ota_boot_rec_t rec = ota_boot_pending(SLOT1, 0, NULL), out;
-    rec.attempts = 3;
-    /* three battery power cycles must never roll a good image back */
-    for (int i = 0; i < 10; i++) {
-        TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN_PENDING, ota_boot_decide(&rec, SLOT1, false, 3, &out));
-        TEST_ASSERT_EQUAL_UINT8(3, out.attempts);
-        TEST_ASSERT_EQUAL_UINT8(OTA_STATE_PENDING, out.state);
+    for (int i = 1; i <= 3; i++) {
+        TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN_PENDING, ota_boot_decide(&rec, SLOT1, 3, &out));
+        TEST_ASSERT_EQUAL_UINT8(i, out.attempts);
+        rec = out;                       /* no refund: it never stayed up 30 s */
     }
-    rec.attempts = 1;
-    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN_PENDING, ota_boot_decide(&rec, SLOT1, false, 3, &out));
-    TEST_ASSERT_EQUAL_UINT8(1, out.attempts);
+    TEST_ASSERT_EQUAL_INT(OTA_BOOT_ROLLBACK, ota_boot_decide(&rec, SLOT1, 3, &out));
+}
+
+void test_reset_classification(void)
+{
+    TEST_ASSERT_EQUAL_INT(OTA_RST_POWER, ota_classify_reset(OTA_RR_POWERON));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_POWER, ota_classify_reset(OTA_RR_EXT));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_POWER, ota_classify_reset(OTA_RR_BROWNOUT));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_OTHER, ota_classify_reset(OTA_RR_SW));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_OTHER, ota_classify_reset(OTA_RR_PANIC));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_OTHER, ota_classify_reset(OTA_RR_INT_WDT));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_OTHER, ota_classify_reset(OTA_RR_TASK_WDT));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_OTHER, ota_classify_reset(OTA_RR_WDT));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_OTHER, ota_classify_reset(OTA_RR_UNKNOWN));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_OTHER, ota_classify_reset(OTA_RR_DEEPSLEEP));
+}
+
+void test_power_boot_is_refunded_only_after_staying_up(void)
+{
+    TEST_ASSERT_FALSE(ota_refund_due(OTA_RST_POWER, 29999, 30000));   /* fast crash loop: no refund */
+    TEST_ASSERT_TRUE(ota_refund_due(OTA_RST_POWER, 30000, 30000));
+    TEST_ASSERT_TRUE(ota_refund_due(OTA_RST_POWER, 600000, 30000));
+    TEST_ASSERT_FALSE(ota_refund_due(OTA_RST_OTHER, 600000, 30000));  /* a software/WDT reset never */
+}
+
+void test_user_power_cycling_a_stable_pending_image_never_rolls_back(void)
+{
+    /* each cycle: counted at start, refunded after 30 s of uptime, then the user
+     * switches the car off. Ten cycles must leave the counter where it was. */
+    ota_boot_rec_t rec = ota_boot_pending(SLOT1, 0, NULL), out;
+    for (int i = 0; i < 10; i++) {
+        TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN_PENDING, ota_boot_decide(&rec, SLOT1, 3, &out));
+        TEST_ASSERT_TRUE(ota_refund_due(OTA_RST_POWER, 31000, 30000));
+        rec = ota_boot_refund(&out);
+        TEST_ASSERT_EQUAL_UINT8(0, rec.attempts);
+    }
+    /* saturating */
+    TEST_ASSERT_EQUAL_UINT8(0, ota_boot_refund(&rec).attempts);
+    /* a crash loop that never reaches 30 s rolls back after 3 boots */
+    for (int i = 0; i < 3; i++) {
+        TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN_PENDING, ota_boot_decide(&rec, SLOT1, 3, &out));
+        rec = out;
+    }
+    TEST_ASSERT_EQUAL_INT(OTA_BOOT_ROLLBACK, ota_boot_decide(&rec, SLOT1, 3, &out));
 }
 
 void test_rollback_switches_before_touching_the_record(void)
@@ -240,7 +281,7 @@ void test_rollback_switches_before_touching_the_record(void)
     TEST_ASSERT_EQUAL_UINT32(SLOT1, out.target_offset);
     TEST_ASSERT_EQUAL_UINT8(3, out.attempts);
     /* next boot runs the other slot: the stale PENDING record means VALID */
-    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN, ota_boot_decide(&out, SLOT0, true, 3, &after));
+    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN, ota_boot_decide(&out, SLOT0, 3, &after));
     TEST_ASSERT_EQUAL_UINT8(OTA_STATE_VALID, after.state);
 }
 
@@ -259,7 +300,7 @@ void test_rollback_refused_or_failed_switch_keeps_pending_without_loop(void)
     TEST_ASSERT_EQUAL_INT(OTA_ROLLBACK_REFUSED_STAY, ota_rollback_plan(&rec, false, false, 3, &out));
     TEST_ASSERT_EQUAL_UINT8(3, out.attempts);
     /* and the next (counted) boot asks for a rollback again, never RUN/VALID */
-    TEST_ASSERT_EQUAL_INT(OTA_BOOT_ROLLBACK, ota_boot_decide(&out, SLOT1, true, 3, &rec));
+    TEST_ASSERT_EQUAL_INT(OTA_BOOT_ROLLBACK, ota_boot_decide(&out, SLOT1, 3, &rec));
 }
 
 void test_boot_rec_sane(void)
@@ -280,7 +321,7 @@ void test_boot_pending_for_other_slot_is_stale(void)
     /* e.g. a serial flash put an image in slot 0 while the record is for slot 1 */
     ota_boot_rec_t rec = ota_boot_pending(SLOT1, 0, NULL), out;
     rec.attempts = 3;
-    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN, ota_boot_decide(&rec, SLOT0, true, 3, &out));
+    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN, ota_boot_decide(&rec, SLOT0, 3, &out));
     TEST_ASSERT_EQUAL_UINT8(OTA_STATE_VALID, out.state);
     TEST_ASSERT_EQUAL_UINT8(0, out.attempts);
 }
@@ -288,7 +329,7 @@ void test_boot_pending_for_other_slot_is_stale(void)
 void test_boot_unknown_state_is_valid(void)
 {
     ota_boot_rec_t rec = { .state = 0x7F, .attempts = 200, .target_offset = SLOT1 }, out;
-    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN, ota_boot_decide(&rec, SLOT1, true, 3, &out));
+    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN, ota_boot_decide(&rec, SLOT1, 3, &out));
     TEST_ASSERT_EQUAL_UINT8(OTA_STATE_VALID, out.state);
 }
 

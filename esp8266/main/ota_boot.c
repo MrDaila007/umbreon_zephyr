@@ -199,12 +199,23 @@ bool ota_boot_rollback_refused(void)
     return s_rollback_refused;
 }
 
-static bool reset_counts_as_boot(void)
+static volatile ota_rst_kind_t s_rst_kind = OTA_RST_OTHER;
+
+static ota_reset_reason_t map_reset_reason(esp_reset_reason_t r)
 {
-    /* A power cycle (battery on/off, reset pin, brownout) is not a failed boot
-     * of the image; software, panic and watchdog resets are. */
-    esp_reset_reason_t r = esp_reset_reason();
-    return !(r == ESP_RST_POWERON || r == ESP_RST_EXT || r == ESP_RST_BROWNOUT);
+    switch (r) {
+    case ESP_RST_POWERON:   return OTA_RR_POWERON;
+    case ESP_RST_EXT:       return OTA_RR_EXT;
+    case ESP_RST_SW:        return OTA_RR_SW;
+    case ESP_RST_PANIC:     return OTA_RR_PANIC;
+    case ESP_RST_INT_WDT:   return OTA_RR_INT_WDT;
+    case ESP_RST_TASK_WDT:  return OTA_RR_TASK_WDT;
+    case ESP_RST_WDT:       return OTA_RR_WDT;
+    case ESP_RST_DEEPSLEEP: return OTA_RR_DEEPSLEEP;
+    case ESP_RST_BROWNOUT:  return OTA_RR_BROWNOUT;
+    case ESP_RST_UNKNOWN:   return OTA_RR_UNKNOWN;
+    default:                return OTA_RR_OTHER;
+    }
 }
 
 void ota_boot_init(void)
@@ -241,8 +252,12 @@ void ota_boot_init(void)
         ESP_LOGE(TAG, "OTA record unreadable: discarding it, self-heal after validation");
         return;
     }
-    ota_boot_action_t act = ota_boot_decide(&in, running->address, reset_counts_as_boot(),
-                                            OTA_MAX_BOOT_ATTEMPTS, &out);
+    /* Every boot of a pending image is counted here. A power-type reset
+     * (power-on, reset pin, brownout) is refunded by validate_task once the boot
+     * has stayed up OTA_POWER_REFUND_MS, so battery power cycles do not burn
+     * attempts but a fast crash/brownout loop still rolls back. */
+    s_rst_kind = ota_classify_reset(map_reset_reason(esp_reset_reason()));
+    ota_boot_action_t act = ota_boot_decide(&in, running->address, OTA_MAX_BOOT_ATTEMPTS, &out);
     if (act == OTA_BOOT_ROLLBACK) {
         /* Switch the boot slot FIRST and leave the record alone: a reset
          * between the two then still means PENDING-for-the-bad-slot, which the
@@ -333,8 +348,17 @@ static void validate_task(void *arg)
     ota_validate_state_t st = { 0 };
     unsigned fails = 0;
     bool log_now;
+    bool refunded = false;
     for (;;) {
         uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+        if (s_pending && !refunded && ota_refund_due(s_rst_kind, now, OTA_POWER_REFUND_MS)) {
+            /* a power-type boot that stayed up long enough: give its attempt back */
+            ota_boot_rec_t back = ota_boot_refund(&s_pending_rec);
+            if (store_record(&back) == ESP_OK) {
+                s_pending_rec = back;
+            }
+            refunded = true;
+        }
         ota_validate_result_t r = ota_validate_poll(&st, wifi_manager_is_up(),
             http_server_is_listening(), now, OTA_VALIDATE_SOAK_MS, OTA_VALIDATE_TIMEOUT_MS);
         if (s_heal) {

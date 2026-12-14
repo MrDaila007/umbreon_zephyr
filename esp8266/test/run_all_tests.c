@@ -100,7 +100,6 @@ extern void test_key_usable(void);
 extern void test_gate_ok_and_order(void);
 extern void test_gate_rejects_garbage_auth_before_any_state_change(void);
 extern void test_lkg_rollback_needs_matching_record(void);
-extern void test_boot_power_on_resets_are_not_counted(void);
 extern void test_rollback_switches_before_touching_the_record(void);
 extern void test_rollback_refused_or_failed_switch_keeps_pending_without_loop(void);
 extern void test_boot_rec_sane(void);
@@ -118,6 +117,10 @@ extern void test_heal_requires_the_soak_to_pass(void);
 extern void test_lkg_parse_drops_bad_records(void);
 extern void test_rec_parse_accepts_only_the_current_layout(void);
 extern void test_retry_is_bounded_and_logging_rate_limited(void);
+extern void test_every_boot_of_a_pending_image_is_counted_at_start(void);
+extern void test_power_boot_is_refunded_only_after_staying_up(void);
+extern void test_reset_classification(void);
+extern void test_user_power_cycling_a_stable_pending_image_never_rolls_back(void);
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -228,7 +231,6 @@ int main(void)
     RUN_TEST(test_gate_ok_and_order);
     RUN_TEST(test_gate_rejects_garbage_auth_before_any_state_change);
     RUN_TEST(test_lkg_rollback_needs_matching_record);
-    RUN_TEST(test_boot_power_on_resets_are_not_counted);
     RUN_TEST(test_rollback_switches_before_touching_the_record);
     RUN_TEST(test_rollback_refused_or_failed_switch_keeps_pending_without_loop);
     RUN_TEST(test_boot_rec_sane);
@@ -246,5 +248,9 @@ int main(void)
     RUN_TEST(test_lkg_parse_drops_bad_records);
     RUN_TEST(test_rec_parse_accepts_only_the_current_layout);
     RUN_TEST(test_retry_is_bounded_and_logging_rate_limited);
+    RUN_TEST(test_every_boot_of_a_pending_image_is_counted_at_start);
+    RUN_TEST(test_power_boot_is_refunded_only_after_staying_up);
+    RUN_TEST(test_reset_classification);
+    RUN_TEST(test_user_power_cycling_a_stable_pending_image_never_rolls_back);
     return UNITY_END();
 }

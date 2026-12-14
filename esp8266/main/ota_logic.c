@@ -335,22 +335,36 @@ ota_gate_t ota_upload_gate(ota_sha256_fn sha, const char *key, const ota_request
 }
 
 ota_boot_action_t ota_boot_decide(const ota_boot_rec_t *in, uint32_t running_offset,
-                                  bool count_boot, uint8_t max_attempts,
-                                  ota_boot_rec_t *out)
+                                  uint8_t max_attempts, ota_boot_rec_t *out)
 {
     if (in->state != OTA_STATE_PENDING || in->target_offset != running_offset) {
         *out = ota_boot_valid();
         return OTA_BOOT_RUN;
     }
     *out = *in;
-    if (!count_boot) {
-        return OTA_BOOT_RUN_PENDING; /* power cycle: not a failed boot */
-    }
     if (in->attempts >= max_attempts) {
         return OTA_BOOT_ROLLBACK;
     }
     out->attempts = (uint8_t)(in->attempts + 1U);
     return OTA_BOOT_RUN_PENDING;
+}
+
+ota_rst_kind_t ota_classify_reset(ota_reset_reason_t reason)
+{
+    return (reason == OTA_RR_POWERON || reason == OTA_RR_EXT || reason == OTA_RR_BROWNOUT)
+               ? OTA_RST_POWER : OTA_RST_OTHER;
+}
+
+bool ota_refund_due(ota_rst_kind_t kind, uint32_t uptime_ms, uint32_t min_uptime_ms)
+{
+    return kind == OTA_RST_POWER && uptime_ms >= min_uptime_ms;
+}
+
+ota_boot_rec_t ota_boot_refund(const ota_boot_rec_t *rec)
+{
+    ota_boot_rec_t r = *rec;
+    if (r.attempts > 0) r.attempts--;
+    return r;
 }
 
 ota_rec_parse_t ota_rec_parse(const void *blob, size_t n, ota_boot_rec_t *out)

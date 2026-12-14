@@ -185,16 +185,39 @@ typedef enum {
 } ota_boot_action_t;
 
 /* Decide what app_main does. `running_offset` is the flash offset of the
- * running slot. `count_boot` is false for power-on/external/brownout resets
- * (a battery power cycle is not a failed boot of the image); software, panic and
- * watchdog resets count. `out` is the record to persist. For
+ * running slot. Every boot of a pending image is counted at start, whatever the
+ * reset reason (a bad image that browns out the rail must still roll back);
+ * power-type resets are refunded later if the boot stays up (ota_refund_due).
+ * `out` is the record to persist. For
  * OTA_BOOT_ROLLBACK `out` equals `in`: the record is NOT changed before the
  * boot slot is switched (see ota_rollback_plan). Unknown state values and a
  * record for a different slot are treated as VALID (callers reject unreadable
  * or insane records before this, see ota_boot_rec_sane). */
 ota_boot_action_t ota_boot_decide(const ota_boot_rec_t *in, uint32_t running_offset,
-                                  bool count_boot, uint8_t max_attempts,
-                                  ota_boot_rec_t *out);
+                                  uint8_t max_attempts, ota_boot_rec_t *out);
+
+/* Reset reasons (mirror of esp_reset_reason_t, kept here so the classification
+ * is host-testable) and their class. */
+typedef enum {
+    OTA_RR_UNKNOWN = 0, OTA_RR_POWERON, OTA_RR_EXT, OTA_RR_SW, OTA_RR_PANIC,
+    OTA_RR_INT_WDT, OTA_RR_TASK_WDT, OTA_RR_WDT, OTA_RR_DEEPSLEEP, OTA_RR_BROWNOUT,
+    OTA_RR_OTHER
+} ota_reset_reason_t;
+
+typedef enum {
+    OTA_RST_OTHER = 0,   /* software/panic/watchdog/unknown: a real failed boot */
+    OTA_RST_POWER,       /* power-on, reset pin, brownout: maybe just a power cycle */
+} ota_rst_kind_t;
+
+ota_rst_kind_t ota_classify_reset(ota_reset_reason_t reason);
+
+/* A power-type boot that then stays up for min_uptime_ms is not a failed boot
+ * (the user switched the car off later): its attempt is refunded. A fast crash
+ * or brownout loop never reaches that uptime, so it still rolls back. */
+bool ota_refund_due(ota_rst_kind_t kind, uint32_t uptime_ms, uint32_t min_uptime_ms);
+
+/* The record with one attempt given back (saturating at 0). */
+ota_boot_rec_t ota_boot_refund(const ota_boot_rec_t *rec);
 
 /* Parse an NVS blob into a record. Anything that is not exactly the current
  * layout is rejected (and the caller drops it): wrong size (old or future
