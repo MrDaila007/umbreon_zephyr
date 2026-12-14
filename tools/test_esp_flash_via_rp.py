@@ -18,6 +18,104 @@ class FakeSerial:
         return out
 
 
+class ScriptedSerial(FakeSerial):
+    """Fake pyserial port: records writes, serves canned bytes."""
+
+    def __init__(self, data: bytes = b""):
+        super().__init__(data)
+        self.written = b""
+        self.closed = False
+
+    def write(self, b):
+        self.written += b
+
+    def reset_input_buffer(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+class MainTests(unittest.TestCase):
+    ARGS = ["--port", "/dev/ttyACM9", "--ready-timeout", "0.3", "--done-timeout", "0.3",
+            "--esptool", "fake-esptool", "--", "0x0", "a.bin"]
+
+    def run_main(self, ports, esptool_rc=0, args=None):
+        made, calls = [], []
+
+        def factory(_port):
+            ser = ports[len(made)]
+            made.append(ser)
+            return ser
+
+        def runner(cmd, cwd=None):
+            calls.append((cmd, cwd))
+            return esptool_rc
+
+        rc = m.main(args or self.ARGS, serial_factory=factory, runner=runner)
+        return rc, made, calls
+
+    def test_forbidden_port_exits_before_serial(self):
+        with self.assertRaises(SystemExit):
+            m.main(["--port", "/dev/ttyUSB0", "--", "0x0", "a.bin"],
+                   serial_factory=lambda p: self.fail("opened a forbidden port"),
+                   runner=lambda *a, **k: self.fail("ran esptool"))
+
+    def test_nak_returns_2_without_esptool(self):
+        rc, made, calls = self.run_main([ScriptedSerial(b"$ESPFLASH:NAK:busy\n")])
+        self.assertEqual(rc, 2)
+        self.assertEqual(calls, [])
+        self.assertIn(b"$ESPFLASH", made[0].written)
+        self.assertTrue(made[0].closed)
+
+    def test_no_reply_returns_2(self):
+        rc, _, calls = self.run_main([ScriptedSerial(b"")])
+        self.assertEqual((rc, calls), (2, []))
+
+    def test_success_flow_and_esptool_command(self):
+        ports = [ScriptedSerial(b"$ESPFLASH:READY\n"),
+                 ScriptedSerial(b"$ESPFLASH:DONE,reason=idle,h2e=10,e2h=5,drop=0,rst=0\n")]
+        rc, made, calls = self.run_main(ports)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 1)
+        cmd = calls[0][0]
+        self.assertEqual(cmd[0], "fake-esptool")
+        self.assertIn("no_reset", cmd)
+        self.assertEqual(cmd[cmd.index("--port") + 1], "/dev/ttyACM9")
+        self.assertTrue(made[0].closed and made[1].closed)  # port free for esptool
+
+    def test_done_drop_is_exit_4(self):
+        ports = [ScriptedSerial(b"$ESPFLASH:READY\n"),
+                 ScriptedSerial(b"$ESPFLASH:DONE,reason=idle,h2e=1,e2h=1,drop=3,rst=0\n")]
+        self.assertEqual(self.run_main(ports)[0], 4)
+
+    def test_done_rst_failure_is_exit_4(self):
+        ports = [ScriptedSerial(b"$ESPFLASH:READY\n"),
+                 ScriptedSerial(b"$ESPFLASH:DONE,reason=idle,h2e=1,e2h=1,drop=0,rst=-19\n")]
+        self.assertEqual(self.run_main(ports)[0], 4)
+
+    def test_done_cap_only_warns(self):
+        ports = [ScriptedSerial(b"$ESPFLASH:READY\n"),
+                 ScriptedSerial(b"$ESPFLASH:DONE,reason=cap,h2e=1,e2h=1,drop=0,rst=0\n")]
+        self.assertEqual(self.run_main(ports)[0], 0)
+
+    def test_no_done_is_exit_3(self):
+        ports = [ScriptedSerial(b"$ESPFLASH:READY\n"), ScriptedSerial(b"")]
+        self.assertEqual(self.run_main(ports)[0], 3)
+
+    def test_esptool_failure_exit_code_wins(self):
+        ports = [ScriptedSerial(b"$ESPFLASH:READY\n"),
+                 ScriptedSerial(b"$ESPFLASH:DONE,reason=idle,h2e=1,e2h=1,drop=0,rst=0\n")]
+        self.assertEqual(self.run_main(ports, esptool_rc=2)[0], 2)
+
+    def test_parse_done_and_warnings(self):
+        f = m.parse_done("$ESPFLASH:DONE,reason=idle,h2e=10,e2h=5,drop=0,rst=0")
+        self.assertEqual(f, {"reason": "idle", "h2e": "10", "e2h": "5", "drop": "0", "rst": "0"})
+        self.assertEqual(m.done_warnings(f), [])
+        w = m.done_warnings({"reason": "cap", "drop": "2", "rst": "-1"})
+        self.assertEqual(len(w), 3)
+
+
 class Tests(unittest.TestCase):
     def test_refuses_ttyusb0(self):
         with self.assertRaises(SystemExit):

@@ -10,7 +10,10 @@ Flow:
      wait for $ESPFLASH:READY (the car is now a raw UART0 <-> UART1 bridge and
      the ESP sits in its ROM bootloader);
   2. close the port and run esptool on the same port at 115200 with
-     --before no_reset --after no_reset (the RP resets the ESP afterwards);
+     --before no_reset --after no_reset (the RP resets the ESP afterwards;
+     the underscore spellings are the documented ones of esptool 2.x-4.x and
+     still accepted, with a deprecation warning, by 5.x; esptool was not
+     installed where this was written, so re-check `esptool write_flash --help`);
   3. reopen the port and wait for $ESPFLASH:DONE (the car resets the ESP, so it
      boots the new firmware, and restores normal operation).
 
@@ -105,18 +108,49 @@ def wait_for(ser, prefixes: Sequence[str], timeout: float, echo: Callable[[str],
         echo(line)
 
 
-def open_port(port: str, retries: int = 20):
+def parse_done(line: str) -> dict[str, str]:
+    """'$ESPFLASH:DONE,reason=idle,h2e=1,e2h=2,drop=0,rst=0' -> {'reason': 'idle', ...}."""
+    fields: dict[str, str] = {}
+    for part in line.split(",")[1:]:
+        key, _, value = part.partition("=")
+        if key:
+            fields[key] = value
+    return fields
+
+
+def done_warnings(fields: dict[str, str]) -> list[str]:
+    """Human-readable problems reported by the car in its DONE line."""
+    out = []
+    try:
+        if int(fields.get("drop", "0")) > 0:
+            out.append(f"bridge dropped {fields['drop']} byte(s): the flash may be corrupt, flash again")
+    except ValueError:
+        out.append("unparsable drop= field in DONE")
+    if fields.get("reason") == "cap":
+        out.append("session hit the 5 min cap: the flash may have been cut off")
+    elif fields.get("reason") == "no_traffic":
+        out.append("no traffic reached the ESP before the session ended")
+    try:
+        if int(fields.get("rst", "0")) != 0:
+            out.append(f"the car could not reset the ESP (rst={fields['rst']}): send $ESPRST or power-cycle")
+    except ValueError:
+        out.append("unparsable rst= field in DONE")
+    return out
+
+
+def open_port(port: str, retries: int = 20, factory=None):
     last: Exception | None = None
+    factory = factory or (lambda p: serial.Serial(p, BAUD, timeout=0.1))
     for _ in range(retries):
         try:
-            return serial.Serial(port, BAUD, timeout=0.1)
+            return factory(port)
         except Exception as exc:  # port may re-enumerate briefly
             last = exc
             time.sleep(0.25)
     raise SystemExit(f"cannot open {port}: {last}")
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, serial_factory=None, runner=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", default=DEFAULT_PORT, help="Debug Probe UART (default %(default)s)")
     ap.add_argument("--flash-args", metavar="FILE",
@@ -124,14 +158,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--esptool", help="esptool launcher command (default: esptool.py / esptool / python -m esptool)")
     ap.add_argument("--force-port", action="store_true", help="allow ports normally refused (/dev/ttyUSB0)")
     ap.add_argument("--ready-timeout", type=float, default=10.0)
-    ap.add_argument("--done-timeout", type=float, default=330.0,
-                    help="max wait for $ESPFLASH:DONE after esptool (idle exit is 45 s, cap 5 min)")
+    ap.add_argument("--done-timeout", type=float, default=60.0,
+                    help="max wait for $ESPFLASH:DONE after esptool (car idle exit is 45 s; default %(default)s s)")
     ap.add_argument("flash_extra", nargs="*", help="after --: raw esptool write_flash arguments")
     ns = ap.parse_args(argv)
 
     if not ns.flash_args and not ns.flash_extra:
         ap.error("give --flash-args FILE or, after --, the esptool offset/file pairs")
-    if serial is None:
+    if serial is None and serial_factory is None:
         raise SystemExit("pyserial missing: pip install pyserial")
     check_port(ns.port, ns.force_port)
 
@@ -143,7 +177,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     cmd = esptool_command(ns.esptool) + build_esptool_args(ns.port, ns.flash_extra, ns.flash_args)
 
     echo = lambda line: print(f"  car: {line}")
-    ser = open_port(ns.port)
+    ser = open_port(ns.port, factory=serial_factory)
     ser.reset_input_buffer()
     ser.write(b"\n$ESPFLASH\n")
     reply = wait_for(ser, (READY, NAK), ns.ready_timeout, echo)
@@ -157,17 +191,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     print("car: bridge READY, running:", " ".join(shlex.quote(c) for c in cmd), flush=True)
 
-    rc = subprocess.call(cmd, cwd=cwd)
+    rc = (runner or subprocess.call)(cmd, cwd=cwd)
 
     # The car leaves the bridge after 45 s of silence even if esptool failed.
-    ser = open_port(ns.port)
+    ser = open_port(ns.port, factory=serial_factory)
     done = wait_for(ser, (DONE,), ns.done_timeout, echo)
     ser.close()
-    print(f"car: {done}" if done else "car: no $ESPFLASH:DONE seen (power-cycle, then $ESPRST)")
+    warnings: list[str] = []
+    if done:
+        print(f"car: {done}")
+        warnings = done_warnings(parse_done(done))
+    else:
+        print(f"car: no $ESPFLASH:DONE within {ns.done_timeout:.0f} s. The ESP may still be in its "
+              "ROM bootloader: send $ESPRST on the probe UART (or power-cycle the car).",
+              file=sys.stderr)
+    for w in warnings:
+        print(f"WARNING: {w}", file=sys.stderr)
     if rc != 0:
         print(f"esptool failed (exit {rc})", file=sys.stderr)
         return rc
-    return 0 if done else 3
+    if not done:
+        return 3
+    return 4 if any(w.startswith(("bridge dropped", "the car could not")) for w in warnings) else 0
 
 
 if __name__ == "__main__":

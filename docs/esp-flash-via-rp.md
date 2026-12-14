@@ -100,6 +100,11 @@ The existing menu pins (GP19, GP22, GP12) use pull-ups, also unaffected.
    The script refuses `/dev/ttyUSB0` unless `--force-port` is given. It needs
    `pyserial` and `esptool` (`esptool.py`, `esptool`, or `python -m esptool`;
    or `--esptool "<cmd>"`).
+   After esptool exits the script waits at most 60 s for `$ESPFLASH:DONE`
+   (`--done-timeout`); without it, it tells you to send `$ESPRST`. It warns on
+   `drop>0`, `reason=cap` / `no_traffic` and `rst!=0`. Exit codes: 0 ok, 2
+   refused / no reply / esptool error code, 3 no DONE, 4 DONE reported
+   `drop>0` or `rst!=0`.
 4. Expect about one minute for a typical image (115200 baud). The script ends
    after `$ESPFLASH:DONE` and the ESP boots the new firmware; the car prints
    its normal `#WIFISTATUS` traffic again.
