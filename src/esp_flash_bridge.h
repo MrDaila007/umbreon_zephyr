@@ -8,7 +8,7 @@
  *              printed after the ESP was reset and normal operation restored.
  *              "$ESPFLASH:NAK:busy" if the car is not idle, "...:NAK:gpio|uart|mute" if
  *              the ESP control pins are unusable.
- *   $ESPRST    reset the ESP ("$ESPRST:OK" / "$ESPRST:NAK:gpio").
+ *   $ESPRST    reset the ESP, idle car only ("$ESPRST:OK" / "$ESPRST:NAK:busy|gpio").
  */
 #pragma once
 

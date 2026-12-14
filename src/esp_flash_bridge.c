@@ -393,6 +393,11 @@ static void cmd_espflash(void)
 
 static void cmd_esprst(void)
 {
+	/* Resetting the ESP drops WiFi (telemetry, $STOP): idle car only. */
+	if (!control_is_ready() || !control_is_idle() || control_is_busy()) {
+		wifi_cmd_console_send("$ESPRST:NAK:busy\n");
+		return;
+	}
 	wifi_cmd_console_send(esp_reset() == 0 ? "$ESPRST:OK\n" : "$ESPRST:NAK:gpio\n");
 }
 
