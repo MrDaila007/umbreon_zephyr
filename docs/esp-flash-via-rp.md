@@ -21,7 +21,7 @@ ESP8266 RST <-- GP20,  ESP8266 D3 (GPIO0) <-- GP21
    raw UART0 <-> UART1 byte bridge at 115200 (`src/esp_flash_bridge.c`).
 4. The script closes the port and runs `esptool` on the same port at 115200,
    `--before no_reset --after no_reset write_flash ...`.
-5. After 8 s without any byte (or 60 s if esptool never started, or 5 min in
+5. After 45 s without any byte (or 60 s if esptool never started, or 5 min in
    total) the car resets the ESP (it boots the new firmware), restores the
    normal protocol and prints `$ESPFLASH:DONE,reason=...`.
 
@@ -132,10 +132,15 @@ commands.
 - Buffers: 2 x 2048 byte SPSC rings, UART ISRs on both ports (no polling), at
   equal baud rates the rings only absorb jitter; overflow is counted (`drop=`).
 
+The 45 s idle timeout is **unmeasured**: esptool's erase (FLASH_BEGIN) and
+flash writes can leave the line silent for several seconds (esptool allows
+~30 s/MB). Measure the longest silent gap on the real image and adjust
+`ESP_SESSION_IDLE_MS` in `src/esp_ctl_logic.h` if needed.
+
 ## Recovery
 
 - esptool failed or the PC went away: the car leaves the bridge on its own
-  after 8 s of silence (60 s if nothing ever arrived, 5 min cap), resets the
+  after 45 s of silence (60 s if nothing ever arrived, 5 min cap), resets the
   ESP and prints DONE. Run the script again.
 - RP rebooted during a session (watchdog, power): the ESP stays in its ROM
   bootloader and the car has no WiFi. Send `$ESPRST` on the probe UART, or

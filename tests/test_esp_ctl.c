@@ -100,10 +100,10 @@ static void test_session(void)
 
 	esp_session_start(&s, 1000);
 	esp_session_note_traffic(&s, 5000);
-	CHECK("idle not yet", esp_session_check(&s, 5000 + 7999) == ESP_SESSION_CONTINUE);
-	CHECK("idle exit", esp_session_check(&s, 5000 + 8000) == ESP_SESSION_EXIT_IDLE);
+	CHECK("idle not yet", esp_session_check(&s, 5000 + 44999) == ESP_SESSION_CONTINUE);
+	CHECK("idle exit", esp_session_check(&s, 5000 + 45000) == ESP_SESSION_EXIT_IDLE);
 	esp_session_note_traffic(&s, 12000);
-	CHECK("traffic resets idle", esp_session_check(&s, 12000 + 7999) == ESP_SESSION_CONTINUE);
+	CHECK("traffic resets idle", esp_session_check(&s, 12000 + 44999) == ESP_SESSION_CONTINUE);
 
 	/* Continuous traffic still ends at the cap. */
 	esp_session_start(&s, 0);
@@ -114,8 +114,8 @@ static void test_session(void)
 	/* 32-bit millisecond wrap. */
 	esp_session_start(&s, 0xFFFFFF00u);
 	esp_session_note_traffic(&s, 0xFFFFFF80u);
-	CHECK("wrap idle not yet", esp_session_check(&s, 0xFFFFFF80u + 7999u) == ESP_SESSION_CONTINUE);
-	CHECK("wrap idle exit", esp_session_check(&s, 0xFFFFFF80u + 8000u) == ESP_SESSION_EXIT_IDLE);
+	CHECK("wrap idle not yet", esp_session_check(&s, 0xFFFFFF80u + 44999u) == ESP_SESSION_CONTINUE);
+	CHECK("wrap idle exit", esp_session_check(&s, 0xFFFFFF80u + 45000u) == ESP_SESSION_EXIT_IDLE);
 
 	CHECK("reason idle", strcmp(esp_session_reason(ESP_SESSION_EXIT_IDLE), "idle") == 0);
 	CHECK("reason cap", strcmp(esp_session_reason(ESP_SESSION_EXIT_CAP), "cap") == 0);

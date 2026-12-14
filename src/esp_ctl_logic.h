@@ -50,7 +50,11 @@ bool esp_ctl_execute(enum esp_ctl_op op, const struct esp_ctl_io *io);
 
 /* ─── Flash-bridge session timing ────────────────────────────────────────── */
 
-#define ESP_SESSION_IDLE_MS       8000   /* silence after traffic started */
+/* Idle exit: esptool's FLASH_BEGIN erase and the stub's flash writes can leave
+ * the line silent for many seconds (esptool budgets ~30 s/MB). 45 s is a
+ * conservative guess, NOT measured on hardware: measure the longest silent gap
+ * of a real flash and tune. */
+#define ESP_SESSION_IDLE_MS       45000  /* silence after traffic started */
 #define ESP_SESSION_NO_TRAFFIC_MS 60000  /* host never started esptool */
 #define ESP_SESSION_CAP_MS        300000 /* absolute cap (5 min) */
 

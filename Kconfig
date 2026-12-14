@@ -333,7 +333,7 @@ config APP_ESP_FLASH_BRIDGE
 	  its ROM serial bootloader through the optional GP20 (RST) / GP21
 	  (D3 = GPIO0) wires and turns the car into a transparent UART0 <->
 	  UART1 byte bridge at 115200 so esptool can flash the ESP through the
-	  Debug Probe. The bridge ends after 8 s of silence (60 s if the host
+	  Debug Probe. The bridge ends after 45 s of silence (60 s if the host
 	  never starts, 5 min absolute cap), resets the ESP and restores the
 	  normal protocol. $ESPRST resets the ESP without flashing. Motion is
 	  refused for the whole session.

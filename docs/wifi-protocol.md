@@ -396,7 +396,7 @@ RAM-only (cleared by any reset) and allowed while driving, except `HANG` and
 Accepted only on the UART0 debug console of a bench build
 (`CONFIG_APP_ESP_FLASH_BRIDGE=y`), never over WiFi; race builds ignore them.
 Replies are written to UART0 only. `$ESPFLASH` needs an idle car, then bridges
-UART0 <-> UART1 raw until 8 s of silence: `$ESPFLASH:READY`, later
+UART0 <-> UART1 raw until 45 s of silence: `$ESPFLASH:READY`, later
 `$ESPFLASH:DONE,reason=idle|no_traffic|cap,h2e=N,e2h=N,drop=N,rst=N`;
 `$ESPFLASH:NAK:busy|gpio|uart` on refusal. `$ESPRST` resets the ESP
 (`$ESPRST:OK` / `$ESPRST:NAK:gpio`). Details, wiring and recovery:

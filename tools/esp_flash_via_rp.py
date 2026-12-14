@@ -125,7 +125,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--force-port", action="store_true", help="allow ports normally refused (/dev/ttyUSB0)")
     ap.add_argument("--ready-timeout", type=float, default=10.0)
     ap.add_argument("--done-timeout", type=float, default=330.0,
-                    help="max wait for $ESPFLASH:DONE after esptool (idle exit is 8 s, cap 5 min)")
+                    help="max wait for $ESPFLASH:DONE after esptool (idle exit is 45 s, cap 5 min)")
     ap.add_argument("flash_extra", nargs="*", help="after --: raw esptool write_flash arguments")
     ns = ap.parse_args(argv)
 
@@ -159,7 +159,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     rc = subprocess.call(cmd, cwd=cwd)
 
-    # The car leaves the bridge after 8 s of silence even if esptool failed.
+    # The car leaves the bridge after 45 s of silence even if esptool failed.
     ser = open_port(ns.port)
     done = wait_for(ser, (DONE,), ns.done_timeout, echo)
     ser.close()
