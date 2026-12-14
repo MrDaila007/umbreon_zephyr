@@ -27,7 +27,7 @@
 /* ── FreeRTOS task stacks (bytes) ──────────────────────────────────────────── */
 #define STACK_UART      2048
 #define STACK_HTTP      4096    /* OTA upload runs on this task     */
-#define STACK_OTA_VALIDATE 2048
+#define STACK_OTA_VALIDATE 3072    /* NVS writes, lkg store, announce; measure via "# OTA: stack ota_val" */
 #define STACK_WS        4096
 #define STACK_LED       1024    /* needs room for gpio_config() + ESP_LOG printf */
 
