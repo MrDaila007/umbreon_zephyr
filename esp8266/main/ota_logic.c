@@ -157,7 +157,11 @@ bool ota_hex_decode(const char *hex, size_t hex_len, uint8_t *out, size_t n)
 ota_len_result_t ota_check_length(uint32_t len, uint32_t partition_size)
 {
     if (len == 0) return OTA_LEN_EMPTY;
-    if (len > partition_size) return OTA_LEN_TOO_BIG;
+    /* esp_ota_begin erases (len / 4096 + 1) * 4096 bytes: an image whose
+     * rounded-up erase range exceeds the slot (len == slot size included) would
+     * only fail after the car was stopped and the flash touched */
+    uint64_t erase = ((uint64_t)len / OTA_SECTOR_SIZE + 1U) * OTA_SECTOR_SIZE;
+    if (erase > partition_size) return OTA_LEN_TOO_BIG;
     return OTA_LEN_OK;
 }
 

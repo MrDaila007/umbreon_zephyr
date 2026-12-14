@@ -70,6 +70,11 @@ typedef enum {
     OTA_LEN_TOO_BIG,
 } ota_len_result_t;
 
+/* Flash erase granularity used by esp_ota_begin. */
+#define OTA_SECTOR_SIZE 4096U
+
+/* Largest accepted image is partition_size - 1 for a sector-multiple slot
+ * (esp_ota_begin rounds the erase range up by one extra sector). */
 ota_len_result_t ota_check_length(uint32_t len, uint32_t partition_size);
 bool ota_first_byte_ok(uint8_t b);
 bool ota_sha_equal(const uint8_t *a, const uint8_t *b);

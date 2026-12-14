@@ -165,8 +165,12 @@ void test_ota_check_length(void)
 {
     TEST_ASSERT_EQUAL_INT(OTA_LEN_EMPTY, ota_check_length(0, 0xF0000));
     TEST_ASSERT_EQUAL_INT(OTA_LEN_OK, ota_check_length(1, 0xF0000));
-    TEST_ASSERT_EQUAL_INT(OTA_LEN_OK, ota_check_length(0xF0000, 0xF0000));
+    /* esp_ota_begin erases (len/4096+1)*4096: exactly the slot size already fails */
+    TEST_ASSERT_EQUAL_INT(OTA_LEN_TOO_BIG, ota_check_length(0xF0000, 0xF0000));
+    TEST_ASSERT_EQUAL_INT(OTA_LEN_OK, ota_check_length(0xEFFFF, 0xF0000));
+    TEST_ASSERT_EQUAL_INT(OTA_LEN_OK, ota_check_length(0xEF000 - 1, 0xF0000));
     TEST_ASSERT_EQUAL_INT(OTA_LEN_TOO_BIG, ota_check_length(0xF0001, 0xF0000));
+    TEST_ASSERT_EQUAL_INT(OTA_LEN_TOO_BIG, ota_check_length(0xFFFFFFFFu, 0xF0000));
 }
 
 void test_ota_first_byte_and_sha_equal(void)
