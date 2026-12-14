@@ -47,12 +47,12 @@ make monitor    # Serial monitor @ 74880 baud
 Two OTA slots (2 x 0xF0000). The first flash with this layout is a full serial
 flash (`make flash`); after that `UMBREON_OTA_KEY=<key> make ota` uploads
 `build/umbreon_esp_web.bin` to `http://192.168.4.1/ota`. Uploads need the
-`OTA_KEY` from `include/wifi_config.h` (HMAC-SHA256 over the image digest);
+`OTA_KEY` from `include/wifi_config.h` (HMAC-SHA256 over a single-use nonce and the image digest);
 without a configured key OTA is disabled. A new image must pass a self-check
 within 3 boots or the bridge rolls back to the previous slot, but only if that
 slot still matches its stored SHA-256 (otherwise it stays put). Anyone on the AP
-can reach the endpoint, the key is what protects it; there is no downgrade
-protection. Full procedure, threat model and recovery: [docs/ota.md](docs/ota.md).
+can reach the endpoint, the key is what protects it; a key holder can still
+flash an older image (no downgrade protection). Full procedure, threat model and recovery: [docs/ota.md](docs/ota.md).
 
 ### Run Tests
 

@@ -7,30 +7,38 @@ after one initial serial flash. Image: `build/umbreon_esp_web.bin` (about
 ## Threat model
 
 - The AP is WPA2-protected, but anyone who knows the AP password is on the
-  network and can reach `POST /ota`. Because of that, uploads are
-  **authenticated with a separate shared key** (`OTA_KEY`): the upload must
-  carry `X-OTA-Auth = HMAC-SHA256(OTA_KEY, sha256(image))`. Without the key
-  nobody can make the ESP boot a new image.
+  network and can reach `POST /ota`. Uploads are therefore **authenticated with
+  a separate shared key** (`OTA_KEY`): `X-OTA-Auth = HMAC-SHA256(OTA_KEY,
+  nonce || sha256(image))`, where the nonce comes from `GET /ota/nonce`.
+  Without the key nobody can make the ESP boot a new image.
+- **Replay is closed.** The device keeps exactly one outstanding nonce (16
+  bytes from `esp_fill_random`). It expires after 30 s and is consumed by the
+  first upload attempt that presents it, whether that attempt succeeds, fails
+  auth, is refused with 409 or aborts. A captured header set (`X-SHA256`,
+  `X-OTA-Nonce`, `X-OTA-Auth`) is useless for a second request, and cannot be
+  used to stop the car or erase flash. A wrong nonce value does not burn the
+  outstanding one.
 - Fail closed: while `OTA_KEY` is missing, empty, or still the placeholder
-  `CHANGE-ME-OTA-KEY` from `wifi_config_example.h`, `/ota` answers `403` and
-  nothing is touched.
+  `CHANGE-ME-OTA-KEY`, `/ota` and `/ota/nonce` answer `403` and nothing is
+  touched. If the OTA state in NVS is unreadable they answer `503` (see
+  Self-validation).
 - The headers are authenticated **before anything is touched**: right after
-  parsing, `HMAC(OTA_KEY, X-SHA256)` must equal `X-OTA-Auth` (constant-time),
-  otherwise `403` and no state changes (no `$STOP`, no telemetry pause, no
-  flash erase). The body is then bound to the authenticated `X-SHA256` by
-  comparing it with the SHA-256 computed from the received bytes (constant-time)
-  before `esp_ota_end` and before the boot slot is switched.
+  parsing, the nonce must be the live one and `HMAC(OTA_KEY, nonce || X-SHA256)`
+  must equal `X-OTA-Auth` (constant-time), otherwise `403` and no state
+  changes (no `$STOP`, no telemetry pause, no flash erase, no partition
+  lookup). The body is then bound to the authenticated `X-SHA256` by comparing
+  it with the SHA-256 computed from the received bytes (constant-time) before
+  `esp_ota_end` and before the boot slot is switched.
 - Uploads are refused (`409`) while the running image is still `PENDING`, so
   the only known-good slot can never be overwritten.
 - Accepted limits (decided, not oversights):
-  - **No replay or downgrade protection (accepted for now):** there is no nonce
-    and no monotonic version in the signed data. An attacker who is on the WPA2
-    AP and captured a previous upload (its `X-SHA256`/`X-OTA-Auth` pair) can
-    reflash that older image, or pass the gate with the genuine headers and a
-    different body. The latter fails the end-of-upload digest check, is rejected
-    and leaves the previous image running; it costs the car a `$STOP`, a
-    telemetry pause and an erased inactive slot, but the slot is invalidated
-    and never becomes the boot image or a rollback target.
+  - **Downgrade is still possible for a key holder.** There is no monotonic
+    version in the signed data: whoever has `OTA_KEY` can sign and upload any
+    older image. That needs the key, so it is a trust decision, not an attack
+    by an AP member.
+  - An AP member can invalidate the outstanding nonce at any time by calling
+    `GET /ota/nonce` (only one nonce exists), so a legitimate upload can fail
+    with `403` and has to be retried. That is a nuisance, not a way to flash.
   - The key is compiled into the firmware image, so a flash dump reveals it
     (physical access is out of scope). The key is never logged or sent.
   - No transport encryption: plain HTTP over the WPA2 link.
@@ -38,8 +46,9 @@ after one initial serial flash. Image: `build/umbreon_esp_web.bin` (about
   next to the WiFi credentials) and sets `#define OTA_KEY "<long random value>"`
   (for example `openssl rand -hex 32`). Agents and tools must never read that
   file. The same value goes into the `UMBREON_OTA_KEY` environment variable (or
-  a key file readable only by the owner) used by `tools/esp_ota.py`. Rotating the
-  key needs one OTA (or serial flash) with the old key, which ships the new key.
+  a key file readable only by the owner; the tool warns if it is group/world
+  readable) used by `tools/esp_ota.py`. Rotating the key needs one OTA (or serial
+  flash) with the old key, which ships the new key.
 
 ## First flash (serial, once)
 
@@ -85,39 +94,67 @@ UMBREON_OTA_KEY=... make ota            # or: make ota OTA_KEY_FILE=~/.umbreon_o
 
 Join the `Umbreon` AP first. `tools/esp_ota.py` prints the WS hello line before,
 uploads with progress, prints the HTTP answer, waits for the reboot and prints
-the hello line after (`--expect 1.1.0` fails if that text is missing). The key
-is only read from `UMBREON_OTA_KEY` or `--key-file`, never from arguments.
+the hello line after. It **fails if the version label after the reboot equals
+the one before** (that means a rollback or an unchanged image) unless
+`--expect <text>` is given (then that text must appear) or `--allow-same` is
+passed. Socket timeout is 120 s (the first upload hashes the running slot and
+erases the target). The key is only read from `UMBREON_OTA_KEY` or `--key-file`,
+never from arguments, and is never printed.
 
-Raw request (any client): `POST /ota`, `Content-Length` (required, 1..999999999
-digits, no chunked), `X-SHA256`, `X-OTA-Auth` (both mandatory, 64 hex digits),
-body = the raw `.bin`.
+Raw protocol (any client):
+
+1. `GET /ota/nonce` returns 32 hex digits (16 random bytes), valid 30 s.
+2. `POST /ota` with `Content-Length` (required, 1..999999999, no chunked),
+   `X-SHA256` (64 hex), `X-OTA-Nonce` (32 hex, from step 1), `X-OTA-Auth` (64 hex,
+   `HMAC-SHA256(OTA_KEY, nonce_bytes || sha256_bytes)`), body = the raw `.bin`.
+
+The largest accepted image is slot size minus 1 (0xEFFFF): `esp_ota_begin`
+erases `(len / 4096 + 1) * 4096` bytes, so a length equal to the slot size is
+refused with `413` before anything is touched.
 
 ### Server behaviour
 
-1. `403` if no usable `OTA_KEY`; `400`/`401`/`411` for missing or malformed
-   `Content-Length`, `X-SHA256`, `X-OTA-Auth`; `409` if an update is running.
-2. `400` for length 0, `413` if the image is larger than the slot, `422` if
+1. `400`/`401`/`411` for missing or malformed `Content-Length`, `X-SHA256`,
+   `X-OTA-Auth`. Then the gate: `403` no usable `OTA_KEY`, `503` OTA state
+   unreadable, `403` nonce missing/expired/reused, `403` bad auth, `409` running
+   image still pending or another update running.
+2. `400` for length 0, `413` if `(len/4096+1)*4096` exceeds the slot, `422` if
    the first byte is not `0xE9` (ESP image magic).
 3. Before the flash is touched the running image is described in NVS (last-known-good
    record, see below), which hashes the running slot the first time (about 1 to 2 s).
-   From here the flash is touched: `$STOP` is sent to the car (sticky flag, goes
-   out ahead of any command), `# OTA: begin` is broadcast, **WS telemetry fan-out
-   is paused** (lines from the car are discarded, WS clients' commands to the car
-   are dropped, including `$` commands) so lwIP buffers are free for the upload.
+   From here the flash is touched. In this order: `g_ota_active` is set (the WS
+   task stops enqueueing commands, the UART task sends nothing but `$STOP`), the
+   command queue is flushed, then `$STOP` is sent and **re-asserted about every
+   second for the whole upload** by the UART task; `# OTA: begin` is announced and
+   **WS telemetry fan-out is paused** (lines from the car are discarded, WS
+   clients' commands to the car are dropped, including `$` commands) so lwIP
+   buffers are free for the upload.
    This is a deliberate trade: no telemetry during the ~30 s upload, no live
    RAM measurement either.
 4. The body is read in 1 KB chunks (one 1 KB heap block plus a SHA-256 context,
    freed afterwards; nothing else is buffered) and written with `esp_ota_write`
    to the inactive slot. Each `recv` times out after 10 s and the whole upload
    after 120 s.
-5. At the end: SHA-256 vs `X-SHA256` (`422` on mismatch), HMAC vs `X-OTA-Auth`
-   (`403`), `esp_ota_end` (header/checksum/entry validation, `422`). Any failure
+5. At the end: SHA-256 of the received bytes vs the authenticated `X-SHA256`
+   (`422` on mismatch), then `esp_ota_end` (header/checksum/entry validation,
+   `422`). Any failure
    aborts, leaves the boot slot unchanged and answers with a plain-text reason
    (`# OTA: failed: ...` is also broadcast).
    After a failure the first sector of the inactive slot is erased so partial
    bytes (which may still start with a valid magic byte) are not bootable.
 6. Only then the record `PENDING` is stored in NVS, `esp_ota_set_boot_partition`
    is called, `200 OK` is sent and the chip reboots 0.5 s later.
+
+Status lines (`# OTA: begin`, `ok, rebooting`, `failed: ...`, stack
+measurements) are queued to the WS task, which is the only task that writes to
+WS clients. Error replies are half-closed (`shutdown(SHUT_WR)`) and the unread
+request bytes are drained for up to 1 s / 4 KB before `close`, so an early 4xx is
+not lost to a TCP reset.
+
+Stack measurement: after an upload (success or failure) and after validation
+the bridge announces `# OTA: stack http min free N bytes` / `stack ota_val ...`
+on the WS and the UART (this SDK counts task stacks in bytes). Use them to
+decide whether `STACK_HTTP` (4096) can shrink or must grow.
 
 On the car side nothing changes: the ESP reboot looks like a bridge restart.
 
@@ -128,15 +165,39 @@ SDK 3.4 has no application rollback, so the bridge implements it
 
 - A freshly written image is `PENDING` (NVS namespace `ota`, key `rec`, bound
   to the slot's flash offset).
-- `app_main` calls `ota_boot_init()` first: each boot of the pending image
-  increments the attempt counter. The first **3** boots may run; on the **4th**
-  pending boot the previous slot is made the boot slot and the chip reboots
-  (the record is cleared first, so it cannot loop).
-- The image becomes `VALID` when WiFi (STA or AP fallback) is up **and** the
-  HTTP server has been listening continuously for 10 s
-  (`OTA_VALIDATE_SOAK_MS`). It does not wait for the car (it may be off). If that
-  is not reached within 120 s of boot the chip reboots, which counts as a
-  failed boot.
+- `app_main` calls `ota_boot_init()` first: each *counted* boot of the pending
+  image increments the attempt counter. The first **3** boots may run; on the
+  **4th** the previous slot is made the boot slot **first**, then the chip
+  reboots. The record is deliberately not rewritten before the switch: it still
+  says `PENDING` for the slot being left, and the boot of the other slot reads
+  that as stale (target slot != running slot) and clears it. A reset between the
+  switch and the reboot is therefore harmless, and a bad image can never end up
+  marked `VALID`. If the switch fails, the record stays `PENDING` with the counter
+  at the maximum and the image keeps running (no reboot loop).
+- Power-on, external-reset and brownout resets (`esp_reset_reason()`) are not
+  counted, so battery power cycles cannot roll a good image back. Software,
+  panic and watchdog resets count.
+- The image becomes `VALID` when WiFi (STA connected with an IP, or the AP
+  started; read live from `wifi_manager_is_up()`) **and** the HTTP server
+  (listening socket bound, cleared if `listen` fails) have held continuously for
+  10 s (`OTA_VALIDATE_SOAK_MS`); a drop restarts the soak. It does not wait for the
+  car (it may be off). If that is not reached within 120 s of boot the chip
+  reboots, which counts as a failed boot; the timeout only applies while not
+  ready, never in the middle of a soak. On validation `VALID` is stored first,
+  then the lkg record (power loss in between leaves lkg describing the old slot,
+  which is harmless: no rollback is pending, and the next upload re-describes
+  the running image).
+- **Fail closed on NVS.** A record that is unreadable, of the wrong size or has
+  garbage fields (`ota_boot_rec_sane`) is never read as `VALID`. The bridge then
+  marks nothing valid, attempts no rollback, and `/ota`, `/ota/nonce` answer
+  `503` until the state is repaired. Likewise `nvs_flash_init` errors in
+  `ota_boot_init` (`NO_FREE_PAGES`, `NEW_VERSION_FOUND`, ...) are not "fixed" by
+  erasing NVS; they disable OTA for that boot. "No record yet" (never written) is
+  distinct and normal. Repair: erase the NVS partition over serial
+  (`esptool.py erase_region 0x9000 0x4000`, this also drops saved WiFi override
+  settings) and reboot. (`wifi_manager_init` keeps its pre-existing
+  erase-on-`NO_FREE_PAGES`, since WiFi needs NVS; it would wipe the OTA record,
+  which only removes the rollback target.)
 - **The rollback target must be proven good.** NVS (`ota`/`lkg`) holds the
   last-known-good record: slot offset, image length and SHA-256. It is written
   (a) at upload start for the running validated image (hashing the whole slot
@@ -150,9 +211,10 @@ SDK 3.4 has no application rollback, so the bridge implements it
   Staying on a pending image is deliberately preferred to booting unverified
   bytes (a brick). Recovery is then over serial.
 - A pending record for another slot (e.g. after a serial flash) is ignored.
-- Not covered: an image that crashes before `app_main` is only protected by
-  the bootloader's own header/checksum checks; a crash loop there needs the
-  FTDI. Software hangs after validation are not rolled back.
+- Not covered: an image that crashes before `app_main` (so before
+  `ota_boot_init` can count anything) is only protected by the bootloader's own
+  header/checksum checks; a crash loop there needs the FTDI. Software hangs after
+  validation are not rolled back.
 
 ## Recovery
 

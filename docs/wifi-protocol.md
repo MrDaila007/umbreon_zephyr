@@ -550,8 +550,9 @@ decimals and, for very small or large values, exponent form (`5e-05`).
 
 - The WS hello line and the `#ESPVER:<label>` reply end with
   ` heap=<free>/<min-ever-free>` (bytes), appended in ESP 1.1.0.
-- `POST /ota` (HTTP, port 80) updates the bridge firmware; it needs the OTA key
-  and sends `$STOP` to the car first. WS lines `# OTA: begin|ok, rebooting|failed: ...`
+- `GET /ota/nonce` + `POST /ota` (HTTP, port 80) update the bridge firmware; they
+  need the OTA key and a single-use nonce, and `$STOP` is sent to the car (and
+  repeated about every second) for the whole upload. WS lines `# OTA: begin|ok, rebooting|failed: ...`
   are broadcast and telemetry is paused during the upload.
   See `esp8266/docs/ota.md`.
 

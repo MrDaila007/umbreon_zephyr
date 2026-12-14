@@ -57,7 +57,9 @@ Command the bridge answers itself (not sent to the car):
 
 - Any `GET` returns `200 OK` with the single-page UI (`PAGE_HTML` from
   `main/web_ui.cpp`, about 53 KB), streamed in 1 KB chunks (`HTTP_CHUNK_SIZE`).
-- `POST /ota` is the authenticated firmware upload, see [ota.md](ota.md).
+- `GET /ota/nonce` returns a single-use upload nonce and `POST /ota` is the
+  authenticated firmware upload (HMAC over nonce and image digest), see
+  [ota.md](ota.md).
   Other methods return `405 Method Not Allowed` (`Allow: GET, POST`).
 - Request headers (up to `HTTP_REQ_MAX` = 512 bytes) are read with a 3 s timeout.
 
