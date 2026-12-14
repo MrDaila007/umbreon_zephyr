@@ -106,6 +106,29 @@ static bool try_ota(int fd, const char *req, int req_len)
     return true;
 }
 
+/* Close after an error/short reply without losing it to a TCP reset: half-close
+ * the send side, then swallow what the client is still sending for a bounded
+ * time/size (a client streaming a firmware image would otherwise get an RST
+ * for unread data and may never see the 4xx). */
+#define DRAIN_MAX_BYTES  4096
+#define DRAIN_MAX_MS     1000
+static void close_after_reply(int fd)
+{
+    shutdown(fd, SHUT_WR);
+    struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    uint32_t start = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    char tmp[128];
+    int total = 0;
+    while (total < DRAIN_MAX_BYTES &&
+           (uint32_t)((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) - start) < DRAIN_MAX_MS) {
+        int n = recv(fd, tmp, sizeof(tmp), 0);
+        if (n <= 0) break;
+        total += n;
+    }
+    close(fd);
+}
+
 static const char RESP_405[] =
     "HTTP/1.1 405 Method Not Allowed\r\n"
     "Allow: GET, POST\r\n"
@@ -168,18 +191,18 @@ static void http_server_task(void *arg)
 
         if (req_len > 0 && ota_is_nonce_request(req, (size_t)req_len)) {
             ota_handle_nonce(client_fd);
-            close(client_fd);
+            close_after_reply(client_fd);
             continue;
         }
         if (req_len > 0 && try_ota(client_fd, req, req_len)) {
-            close(client_fd);
+            close_after_reply(client_fd);
             continue;
         }
 
         /* Reject non-GET methods */
         if (req_len < 4 || memcmp(req, "GET ", 4) != 0) {
             send(client_fd, RESP_405, sizeof(RESP_405) - 1, 0);
-            close(client_fd);
+            close_after_reply(client_fd);
             continue;
         }
 
