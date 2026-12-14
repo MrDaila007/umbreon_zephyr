@@ -316,3 +316,20 @@ ota_heal_action_t ota_heal_next(ota_validate_result_t validate);
  * `*log_now` is set only for the first failure and at exhaustion, so the log
  * is rate-limited instead of repeating every retry. */
 bool ota_retry_failed(unsigned *fails, unsigned max, bool *log_now);
+
+/* What to do once `OTA_VALIDATE_STORE_RETRIES` writes of VALID failed.
+ * Restarting is only safe when this boot's attempt-counter write succeeded at
+ * startup: otherwise the counter never persists, the restart loops forever and
+ * no rollback can happen. Then (and in self-heal mode, which has no counter)
+ * the task stays running instead. */
+typedef enum {
+    OTA_EXHAUST_RESTART = 0,
+    OTA_EXHAUST_STAY,
+} ota_exhaust_action_t;
+
+ota_exhaust_action_t ota_exhaust_action(bool boot_counter_persisted, bool heal_mode);
+
+/* The 30 s power-boot refund is skipped on the stay paths (rollback refused or
+ * the boot switch failed) and when the attempts were already at the maximum at
+ * boot: refunding there would delay a needed rollback retry by a boot. */
+bool ota_refund_permitted(bool rollback_stay, uint8_t attempts_at_boot, uint8_t max_attempts);

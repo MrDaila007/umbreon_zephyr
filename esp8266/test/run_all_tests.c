@@ -122,6 +122,8 @@ extern void test_power_boot_is_refunded_only_after_staying_up(void);
 extern void test_reset_classification(void);
 extern void test_user_power_cycling_a_stable_pending_image_never_rolls_back(void);
 extern void test_nonce_issue_is_rate_limited_but_still_replaces(void);
+extern void test_exhausted_retries_restart_only_when_the_counter_persisted(void);
+extern void test_refund_skipped_on_stay_paths_and_exhausted_attempts(void);
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -254,5 +256,7 @@ int main(void)
     RUN_TEST(test_reset_classification);
     RUN_TEST(test_user_power_cycling_a_stable_pending_image_never_rolls_back);
     RUN_TEST(test_nonce_issue_is_rate_limited_but_still_replaces);
+    RUN_TEST(test_exhausted_retries_restart_only_when_the_counter_persisted);
+    RUN_TEST(test_refund_skipped_on_stay_paths_and_exhausted_attempts);
     return UNITY_END();
 }

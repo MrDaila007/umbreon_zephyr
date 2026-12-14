@@ -787,3 +787,25 @@ void test_nonce_issue_is_rate_limited_but_still_replaces(void)
     TEST_ASSERT_FALSE(ota_nonce_may_issue(&w, 0xFFFFFF80u, OTA_NONCE_MIN_GAP_MS));
     TEST_ASSERT_TRUE(ota_nonce_may_issue(&w, 0x000003F0u, OTA_NONCE_MIN_GAP_MS));
 }
+
+void test_exhausted_retries_restart_only_when_the_counter_persisted(void)
+{
+    TEST_ASSERT_EQUAL_INT(OTA_EXHAUST_RESTART, ota_exhaust_action(true, false));
+    /* boot-time counter write failed: a restart would loop forever without rollback */
+    TEST_ASSERT_EQUAL_INT(OTA_EXHAUST_STAY, ota_exhaust_action(false, false));
+    /* self-heal has no counter: never restart */
+    TEST_ASSERT_EQUAL_INT(OTA_EXHAUST_STAY, ota_exhaust_action(true, true));
+    TEST_ASSERT_EQUAL_INT(OTA_EXHAUST_STAY, ota_exhaust_action(false, true));
+}
+
+void test_refund_skipped_on_stay_paths_and_exhausted_attempts(void)
+{
+    TEST_ASSERT_TRUE(ota_refund_permitted(false, 1, 3));
+    TEST_ASSERT_TRUE(ota_refund_permitted(false, 0, 3));
+    TEST_ASSERT_FALSE(ota_refund_permitted(true, 1, 3));    /* rollback refused / switch failed */
+    TEST_ASSERT_FALSE(ota_refund_permitted(false, 3, 3));   /* already at the maximum at boot */
+    TEST_ASSERT_FALSE(ota_refund_permitted(false, 200, 3));
+    /* combined with the time rule: needs both */
+    TEST_ASSERT_FALSE(ota_refund_permitted(true, 3, 3) && ota_refund_due(OTA_RST_POWER, 31000, 30000));
+    TEST_ASSERT_TRUE(ota_refund_permitted(false, 2, 3) && ota_refund_due(OTA_RST_POWER, 31000, 30000));
+}

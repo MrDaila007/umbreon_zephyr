@@ -457,3 +457,13 @@ bool ota_retry_failed(unsigned *fails, unsigned max, bool *log_now)
     *log_now = (*fails == 1) || exhausted;
     return exhausted;
 }
+
+ota_exhaust_action_t ota_exhaust_action(bool boot_counter_persisted, bool heal_mode)
+{
+    return (boot_counter_persisted && !heal_mode) ? OTA_EXHAUST_RESTART : OTA_EXHAUST_STAY;
+}
+
+bool ota_refund_permitted(bool rollback_stay, uint8_t attempts_at_boot, uint8_t max_attempts)
+{
+    return !rollback_stay && attempts_at_boot < max_attempts;
+}

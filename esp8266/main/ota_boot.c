@@ -29,6 +29,7 @@ static const char *TAG = "ota_boot";
 static volatile bool s_pending = false;
 static const char *volatile s_rollback_note = NULL;
 static volatile bool s_state_bad = false;
+static volatile bool s_counter_persisted = true; /* boot-time attempt write succeeded */
 static volatile bool s_heal = false; /* unreadable record: validation soak decides */
 static ota_boot_rec_t s_pending_rec; /* valid while s_pending */
 
@@ -279,6 +280,9 @@ void ota_boot_init(void)
     bool changed = in.state != out.state || in.attempts != out.attempts ||
                    in.target_offset != out.target_offset;
     if (changed && store_record(&out) != ESP_OK) {
+        /* The attempt counter will not persist: a later restart would loop
+         * forever without ever reaching the rollback (see validate_task). */
+        s_counter_persisted = false;
         ESP_LOGE(TAG, "cannot store OTA record");
     }
     s_pending = (act == OTA_BOOT_RUN_PENDING);
@@ -394,7 +398,14 @@ static void validate_task(void *arg)
             bool exhausted = ota_retry_failed(&fails, OTA_VALIDATE_STORE_RETRIES, &log_now);
             if (log_now) ESP_LOGE(TAG, "cannot mark image valid (%u)", fails);
             if (exhausted) {
-                esp_restart();
+                if (ota_exhaust_action(s_counter_persisted, s_heal) == OTA_EXHAUST_RESTART) {
+                    esp_restart();
+                }
+                /* the boot-time counter write failed: restarting would loop
+                 * forever with no rollback, so stay up and stop retrying */
+                ESP_LOGE(TAG, "OTA record not writable at boot or now: staying on this image");
+                vTaskDelete(NULL);
+                return;
             }
         } else if (r == OTA_VALIDATE_TIMEOUT) {
             esp_restart(); /* counts as a failed boot of the pending image */
