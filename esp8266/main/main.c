@@ -46,6 +46,7 @@ void app_main(void)
     g_line_queue_ws     = xQueueCreate(Q_LINE_DEPTH, sizeof(uart_line_t));
     g_cmd_queue         = xQueueCreate(Q_CMD_DEPTH,  sizeof(cmd_t));
     g_ws_clients_mutex  = xSemaphoreCreateMutex();
+    ws_announce_init();
 
     if (!g_line_queue_ws || !g_cmd_queue || !g_ws_clients_mutex) {
         uart_send_str("# FATAL: queue/semaphore creation failed!\r\n");

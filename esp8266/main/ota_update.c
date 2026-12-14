@@ -80,7 +80,7 @@ static void respond(int fd, int code, const char *reason, const char *msg)
 
 static void announce(const char *text)
 {
-    ws_broadcast(text, (uint16_t)strlen(text));
+    ws_announce(text); /* the WS task sends it: never touch client sockets from here */
 }
 
 /* `slot` (may be NULL) is made unbootable: an aborted or rejected upload leaves
@@ -94,6 +94,7 @@ static void fail(int fd, const esp_partition_t *slot, int code, const char *reas
     respond(fd, code, reason, msg);
     g_ota_active = false;
     announce(line);
+    ota_announce_stack("http", NULL);
     ESP_LOGE(TAG, "upload failed: %s", msg);
 }
 
@@ -281,6 +282,7 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
     snprintf(msg, sizeof(msg), "OK %u bytes sha256=%s, rebooting", (unsigned)got, hex);
     respond(fd, 200, "OK", msg);
     announce("# OTA: ok, rebooting");
+    ota_announce_stack("http", NULL);
     close(fd);
     vTaskDelay(pdMS_TO_TICKS(500));
     esp_restart();

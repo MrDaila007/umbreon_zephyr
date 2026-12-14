@@ -4,6 +4,8 @@
 #include "shared_state.h"
 #include "http_server.h"
 #include "wifi_manager.h"
+#include "ws_server.h"
+#include "uart_driver.h"
 
 #include "esp_log.h"
 #include "esp_system.h"
@@ -15,6 +17,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -262,6 +265,18 @@ esp_err_t ota_boot_set_pending(const esp_partition_t *target, uint32_t image_len
     return store_record(&rec);
 }
 
+void ota_announce_stack(const char *name, void *task_handle)
+{
+    char line[WS_ANN_MAX];
+    int n = snprintf(line, sizeof(line), "# OTA: stack %s min free %u bytes", name,
+                     (unsigned)uxTaskGetStackHighWaterMark((TaskHandle_t)task_handle));
+    if (n > 0 && (size_t)n < sizeof(line)) {
+        ws_announce(line);
+        uart_send_str(line);
+        uart_send_str("\r\n");
+    }
+}
+
 static void validate_task(void *arg)
 {
     (void)arg;
@@ -285,6 +300,9 @@ static void validate_task(void *arg)
                 if (store_lkg(&lkg) != ESP_OK) {
                     ESP_LOGE(TAG, "cannot store lkg (regenerated at next upload)");
                 }
+                ws_announce("# OTA: image validated");
+                ota_announce_stack("ota_val", NULL);
+                ota_announce_stack("http", http_server_task_handle());
                 vTaskDelete(NULL);
                 return;
             }

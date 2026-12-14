@@ -42,6 +42,32 @@ static uint16_t format_with_heap(char *out, size_t cap, const char *prefix)
     return (uint16_t)n;
 }
 
+/* ── Announce queue (status lines from other tasks) ───────────────────────── */
+
+typedef struct {
+    char    text[WS_ANN_MAX];
+    uint8_t len;
+} ws_ann_t;
+
+static QueueHandle_t s_ann_queue = NULL;
+
+void ws_announce_init(void)
+{
+    s_ann_queue = xQueueCreate(4, sizeof(ws_ann_t));
+}
+
+void ws_announce(const char *text)
+{
+    if (s_ann_queue == NULL) return;
+    ws_ann_t a;
+    size_t n = strlen(text);
+    if (n > WS_ANN_MAX - 1) n = WS_ANN_MAX - 1;
+    memcpy(a.text, text, n);
+    a.text[n] = '\0';
+    a.len = (uint8_t)n;
+    xQueueSend(s_ann_queue, &a, 0);
+}
+
 /* ── Client registry ──────────────────────────────────────────────────────── */
 
 static int s_ws_fds[WS_MAX_CLIENTS];
@@ -252,6 +278,14 @@ static void ws_server_task(void *arg)
                 }
             }
         } while (0);
+
+        /* ── Announce lines from other tasks (OTA status): sent here only ─ */
+        if (s_ann_queue != NULL) {
+            ws_ann_t a;
+            while (xQueueReceive(s_ann_queue, &a, 0) == pdTRUE) {
+                ws_broadcast(a.text, a.len);
+            }
+        }
 
         /* ── Drain broadcast queue → send to all WS clients ─────────────── */
         {

@@ -20,6 +20,12 @@
 static const char *TAG = "http";
 
 static volatile bool s_listening = false;
+static TaskHandle_t s_task = NULL;
+
+TaskHandle_t http_server_task_handle(void)
+{
+    return s_task;
+}
 
 bool http_server_is_listening(void)
 {
@@ -210,5 +216,5 @@ static void http_server_task(void *arg)
 
 void http_server_start(void)
 {
-    xTaskCreate(http_server_task, "http", STACK_HTTP, NULL, PRI_HTTP, NULL);
+    xTaskCreate(http_server_task, "http", STACK_HTTP, NULL, PRI_HTTP, &s_task);
 }
