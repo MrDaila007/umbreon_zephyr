@@ -14,16 +14,23 @@ after one initial serial flash. Image: `build/umbreon_esp_web.bin` (about
 - Fail closed: while `OTA_KEY` is missing, empty, or still the placeholder
   `CHANGE-ME-OTA-KEY` from `wifi_config_example.h`, `/ota` answers `403` and
   nothing is touched.
-- The HMAC is verified against the digest computed from the bytes that were
-  actually received, constant-time, **before** `esp_ota_end` and before the
-  boot slot is switched. The header format is also checked at parse time.
+- The headers are authenticated **before anything is touched**: right after
+  parsing, `HMAC(OTA_KEY, X-SHA256)` must equal `X-OTA-Auth` (constant-time),
+  otherwise `403` and no state changes (no `$STOP`, no telemetry pause, no
+  flash erase). The body is then bound to the authenticated `X-SHA256` by
+  comparing it with the SHA-256 computed from the received bytes (constant-time)
+  before `esp_ota_end` and before the boot slot is switched.
+- Uploads are refused (`409`) while the running image is still `PENDING`, so
+  the only known-good slot can never be overwritten.
 - Accepted limits (decided, not oversights):
-  - **No downgrade protection.** A valid, correctly signed older image can be
-    reflashed (and a captured upload can be replayed).
-  - An unauthenticated client can still start an upload that is rejected at the
-    end: while it runs the car gets `$STOP`, telemetry fan-out pauses and the
-    inactive slot is erased. It can never become the boot image. (The HMAC covers
-    the whole image, so it can only be checked once the image has arrived.)
+  - **No replay or downgrade protection (accepted for now):** there is no nonce
+    and no monotonic version in the signed data. An attacker who is on the WPA2
+    AP and captured a previous upload (its `X-SHA256`/`X-OTA-Auth` pair) can
+    reflash that older image, or pass the gate with the genuine headers and a
+    different body. The latter fails the end-of-upload digest check, is rejected
+    and leaves the previous image running; it costs the car a `$STOP`, a
+    telemetry pause and an erased inactive slot, but the slot is invalidated
+    and never becomes the boot image or a rollback target.
   - The key is compiled into the firmware image, so a flash dump reveals it
     (physical access is out of scope). The key is never logged or sent.
   - No transport encryption: plain HTTP over the WPA2 link.
@@ -91,7 +98,9 @@ body = the raw `.bin`.
    `Content-Length`, `X-SHA256`, `X-OTA-Auth`; `409` if an update is running.
 2. `400` for length 0, `413` if the image is larger than the slot, `422` if
    the first byte is not `0xE9` (ESP image magic).
-3. From here the flash is touched: `$STOP` is sent to the car (sticky flag, goes
+3. Before the flash is touched the running image is described in NVS (last-known-good
+   record, see below), which hashes the running slot the first time (about 1 to 2 s).
+   From here the flash is touched: `$STOP` is sent to the car (sticky flag, goes
    out ahead of any command), `# OTA: begin` is broadcast, **WS telemetry fan-out
    is paused** (lines from the car are discarded, WS clients' commands to the car
    are dropped, including `$` commands) so lwIP buffers are free for the upload.
@@ -105,6 +114,8 @@ body = the raw `.bin`.
    (`403`), `esp_ota_end` (header/checksum/entry validation, `422`). Any failure
    aborts, leaves the boot slot unchanged and answers with a plain-text reason
    (`# OTA: failed: ...` is also broadcast).
+   After a failure the first sector of the inactive slot is erased so partial
+   bytes (which may still start with a valid magic byte) are not bootable.
 6. Only then the record `PENDING` is stored in NVS, `esp_ota_set_boot_partition`
    is called, `200 OK` is sent and the chip reboots 0.5 s later.
 
@@ -126,8 +137,18 @@ SDK 3.4 has no application rollback, so the bridge implements it
   (`OTA_VALIDATE_SOAK_MS`). It does not wait for the car (it may be off). If that
   is not reached within 120 s of boot the chip reboots, which counts as a
   failed boot.
-- Rollback is skipped (the pending image keeps running, counter capped) when the
-  previous slot does not start with the image magic, e.g. a fresh install.
+- **The rollback target must be proven good.** NVS (`ota`/`lkg`) holds the
+  last-known-good record: slot offset, image length and SHA-256. It is written
+  (a) at upload start for the running validated image (hashing the whole slot
+  if no matching record exists, e.g. after a serial flash) and (b) when a
+  pending image validates (length and digest taken from the upload). Before a
+  rollback the previous slot is re-hashed over the stored length and must equal
+  the record. With no record or a different digest (aborted upload, replayed
+  headers with another body, flash damage) the bridge does **not** roll back: it
+  keeps running the pending image, caps the counter, logs the refusal and
+  prints `# OTA: rollback refused, previous slot not verified` on the UART.
+  Staying on a pending image is deliberately preferred to booting unverified
+  bytes (a brick). Recovery is then over serial.
 - A pending record for another slot (e.g. after a serial flash) is ignored.
 - Not covered: an image that crashes before `app_main` is only protected by
   the bootloader's own header/checksum checks; a crash loop there needs the
