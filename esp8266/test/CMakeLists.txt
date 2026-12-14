@@ -24,6 +24,7 @@ set(SRC_UNDER_TEST
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/ws_handshake.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/bridge_cmd.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/status_format.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/ota_logic.c
 )
 
 # Test sources
@@ -36,6 +37,7 @@ set(TEST_SOURCES
     test_bridge_version.c
     test_bridge_version_fallback.c
     test_status_format.c
+    test_ota_logic.c
     run_all_tests.c
 )
 

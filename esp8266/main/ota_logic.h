@@ -1,0 +1,105 @@
+#pragma once
+
+/* Pure OTA logic (host-tested): upload request parsing and validation, the
+ * boot-time pending/valid/rollback state machine and the self-validation
+ * poll. No ESP-IDF dependency; the flash/NVS/HTTP glue lives in ota_update.c
+ * and ota_boot.c. */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* ── Upload request ─────────────────────────────────────────────────────────
+ * POST /ota with a strict Content-Length and an optional X-SHA256 header
+ * (64 hex digits) of the .bin. */
+
+#define OTA_SHA256_LEN     32
+#define OTA_MAX_CONTENT_LEN 0x3B9AC9FFUL /* 9 decimal digits: no overflow */
+#define OTA_IMAGE_MAGIC    0xE9          /* first byte of an ESP image */
+
+typedef enum {
+    OTA_PARSE_OK = 0,
+    OTA_PARSE_NOT_OTA,     /* not "POST /ota": caller handles as other request */
+    OTA_PARSE_INCOMPLETE,  /* no end of headers inside the buffer */
+    OTA_PARSE_BAD_REQUEST, /* malformed request line / header / sha */
+    OTA_PARSE_NO_LENGTH,   /* Content-Length missing, or Transfer-Encoding used */
+    OTA_PARSE_BAD_LENGTH,  /* Content-Length not strictly 1..9 digits, or repeated */
+} ota_parse_result_t;
+
+typedef struct {
+    uint32_t content_length;
+    bool     has_sha;
+    uint8_t  sha[OTA_SHA256_LEN];
+    size_t   body_offset;  /* index of the first body byte inside the buffer */
+} ota_request_t;
+
+ota_parse_result_t ota_parse_request(const char *buf, size_t len, ota_request_t *out);
+
+/* Decode exactly 2*n hex digits (either case). False on any other input. */
+bool ota_hex_decode(const char *hex, size_t hex_len, uint8_t *out, size_t n);
+
+typedef enum {
+    OTA_LEN_OK = 0,
+    OTA_LEN_EMPTY,
+    OTA_LEN_TOO_BIG,
+} ota_len_result_t;
+
+ota_len_result_t ota_check_length(uint32_t len, uint32_t partition_size);
+bool ota_first_byte_ok(uint8_t b);
+bool ota_sha_equal(const uint8_t *a, const uint8_t *b);
+
+/* ── Boot state machine ─────────────────────────────────────────────────────
+ * Persisted record (NVS "ota"/"rec"). After a successful upload the record
+ * is PENDING for the new slot's flash offset. Every boot of that slot while
+ * PENDING bumps attempts; the image becomes VALID once the self-check passes.
+ * More than max_attempts pending boots roll back to the previous slot. */
+
+#define OTA_STATE_VALID    0
+#define OTA_STATE_PENDING  1
+#define OTA_MAX_BOOT_ATTEMPTS 3
+
+typedef struct {
+    uint8_t  state;          /* OTA_STATE_* */
+    uint8_t  attempts;       /* pending boots seen so far */
+    uint32_t target_offset;  /* flash offset of the slot written by the OTA */
+} ota_boot_rec_t;
+
+typedef enum {
+    OTA_BOOT_RUN = 0,          /* nothing pending: run normally */
+    OTA_BOOT_RUN_PENDING,      /* pending image: run, validate, record changed */
+    OTA_BOOT_ROLLBACK,         /* give up: boot the previous slot */
+} ota_boot_action_t;
+
+/* Decide what app_main does. `running_offset` is the flash offset of the
+ * running slot, `prev_slot_ok` whether the other slot holds a bootable image
+ * (rollback is impossible otherwise: the pending image keeps running and the
+ * attempt counter stays at max so it cannot overflow). `out` is the record to
+ * persist (always written, even for OTA_BOOT_RUN). Unknown state values and a
+ * record for a different slot are treated as VALID. */
+ota_boot_action_t ota_boot_decide(const ota_boot_rec_t *in, uint32_t running_offset,
+                                  bool prev_slot_ok, uint8_t max_attempts,
+                                  ota_boot_rec_t *out);
+
+ota_boot_rec_t ota_boot_pending(uint32_t target_offset);
+ota_boot_rec_t ota_boot_valid(void);
+
+/* ── Self-validation poll ───────────────────────────────────────────────────
+ * Called periodically while the image is pending. The image is VALID once
+ * WiFi is up AND the HTTP server listens continuously for soak_ms; TIMEOUT
+ * (reboot, counts as a failed attempt) when that is not achieved within
+ * timeout_ms of boot. The car is deliberately not required. */
+
+typedef enum {
+    OTA_VALIDATE_WAIT = 0,
+    OTA_VALIDATE_OK,
+    OTA_VALIDATE_TIMEOUT,
+} ota_validate_result_t;
+
+typedef struct {
+    bool     ready;        /* condition held at the previous poll */
+    uint32_t ready_since;  /* now_ms when it started to hold */
+} ota_validate_state_t;
+
+ota_validate_result_t ota_validate_poll(ota_validate_state_t *st, bool wifi_up,
+                                        bool http_up, uint32_t now_ms,
+                                        uint32_t soak_ms, uint32_t timeout_ms);

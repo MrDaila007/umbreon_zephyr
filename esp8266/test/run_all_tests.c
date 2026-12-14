@@ -67,6 +67,30 @@ extern void test_bridge_version_fallback_label(void);
 extern void test_bridge_version_is_semver(void);
 extern void test_bridge_version_label_format(void);
 
+extern void test_ota_parse_ok_with_sha(void);
+extern void test_ota_parse_ok_without_sha_case_insensitive(void);
+extern void test_ota_parse_not_ota(void);
+extern void test_ota_parse_incomplete(void);
+extern void test_ota_parse_content_length_strict(void);
+extern void test_ota_parse_missing_length_and_chunked(void);
+extern void test_ota_parse_bad_sha_header(void);
+extern void test_ota_parse_malformed_request_line(void);
+extern void test_ota_parse_lf_only_terminator(void);
+extern void test_ota_parse_honours_len_not_nul(void);
+extern void test_ota_hex_decode(void);
+extern void test_ota_check_length(void);
+extern void test_ota_first_byte_and_sha_equal(void);
+extern void test_boot_valid_runs_normally(void);
+extern void test_boot_pending_counts_attempts_then_rolls_back(void);
+extern void test_boot_rollback_impossible_keeps_running_without_overflow(void);
+extern void test_boot_pending_for_other_slot_is_stale(void);
+extern void test_boot_unknown_state_is_valid(void);
+extern void test_boot_pending_constructor(void);
+extern void test_validate_ok_after_soak(void);
+extern void test_validate_needs_both_wifi_and_http(void);
+extern void test_validate_soak_restarts_when_condition_drops(void);
+extern void test_validate_times_out(void);
+
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -142,6 +166,31 @@ int main(void)
     RUN_TEST(test_heap_suffix_worst_case_fits);
     RUN_TEST(test_heap_suffix_too_small_buffer);
     RUN_TEST(test_bridge_version_fallback_label);
+
+    /* OTA (pure logic) */
+    RUN_TEST(test_ota_parse_ok_with_sha);
+    RUN_TEST(test_ota_parse_ok_without_sha_case_insensitive);
+    RUN_TEST(test_ota_parse_not_ota);
+    RUN_TEST(test_ota_parse_incomplete);
+    RUN_TEST(test_ota_parse_content_length_strict);
+    RUN_TEST(test_ota_parse_missing_length_and_chunked);
+    RUN_TEST(test_ota_parse_bad_sha_header);
+    RUN_TEST(test_ota_parse_malformed_request_line);
+    RUN_TEST(test_ota_parse_lf_only_terminator);
+    RUN_TEST(test_ota_parse_honours_len_not_nul);
+    RUN_TEST(test_ota_hex_decode);
+    RUN_TEST(test_ota_check_length);
+    RUN_TEST(test_ota_first_byte_and_sha_equal);
+    RUN_TEST(test_boot_valid_runs_normally);
+    RUN_TEST(test_boot_pending_counts_attempts_then_rolls_back);
+    RUN_TEST(test_boot_rollback_impossible_keeps_running_without_overflow);
+    RUN_TEST(test_boot_pending_for_other_slot_is_stale);
+    RUN_TEST(test_boot_unknown_state_is_valid);
+    RUN_TEST(test_boot_pending_constructor);
+    RUN_TEST(test_validate_ok_after_soak);
+    RUN_TEST(test_validate_needs_both_wifi_and_http);
+    RUN_TEST(test_validate_soak_restarts_when_condition_drops);
+    RUN_TEST(test_validate_times_out);
 
     return UNITY_END();
 }
