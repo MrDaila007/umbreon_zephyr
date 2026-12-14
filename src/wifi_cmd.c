@@ -72,8 +72,13 @@ static volatile uint16_t rx_tail;
  * ISR-owned). So a line is either delivered whole or dropped whole. */
 static atomic_t rx_gap = ATOMIC_INIT(0);
 static bool rx_skip_line;
-/* Set by wifi_cmd_uart1_resume(): the wifi_cmd thread (sole owner of cmd_rx)
- * drops its half-assembled line at the start of the next rx_drain(). */
+/* Set by wifi_cmd_uart1_resume() while the UART1 RX IRQ is still off:
+ * rx_reset_mark is the ring index of the first byte received after resume.
+ * The wifi_cmd thread (sole owner of cmd_rx and rx_tail) drops its
+ * half-assembled pre-suspend line exactly when it reaches that index, so a
+ * line that starts after resume is never dropped, whatever the thread was
+ * doing when resume ran. Mark is written before the flag. */
+static volatile uint16_t rx_reset_mark;
 static atomic_t rx_reset_pending = ATOMIC_INIT(0);
 
 /* Semaphore: ISR posts whenever it received any byte */
@@ -294,8 +299,9 @@ void wifi_cmd_uart1_resume(void)
 	k_mutex_lock(&tx_mutex, K_FOREVER);
 	uart_irq_callback_set(uart_dev, uart_isr);
 	rx_skip_line = false; /* ISR-owned, but the RX IRQ is off here */
-	atomic_set(&rx_reset_pending, 1);
-	k_sem_give(&rx_data_sem); /* make the thread run rx_drain() */
+	rx_reset_mark = rx_head; /* stable: the RX IRQ is off */
+	compiler_barrier();
+	atomic_set(&rx_reset_pending, 1); /* before the RX IRQ can queue a byte */
 	uart_irq_rx_enable(uart_dev);
 	uart1_suspended = false;
 	k_mutex_unlock(&tx_mutex);
@@ -397,15 +403,21 @@ static inline bool rb_get(uint8_t *c)
  * queued before it were consumed (the ISR queues nothing while rx_gap). */
 static void rx_drain(void)
 {
-	if (atomic_get(&rx_reset_pending) != 0) { /* set only by resume, cleared only here */
-		atomic_set(&rx_reset_pending, 0);
-		line_rx_init(&cmd_rx, cmd_buf, CMD_BUF_SIZE);
-	}
 	for (;;) {
 		bool gap = atomic_get(&rx_gap) != 0;
 		uint8_t c;
 
-		while (rb_get(&c)) {
+		while (!rb_empty()) {
+#ifdef CONFIG_APP_ESP_FLASH_BRIDGE
+			/* Boundary between pre-resume and post-resume bytes. */
+			if (atomic_get(&rx_reset_pending) != 0 && rx_tail == rx_reset_mark) {
+				atomic_set(&rx_reset_pending, 0);
+				line_rx_init(&cmd_rx, cmd_buf, CMD_BUF_SIZE);
+			}
+#endif
+			if (!rb_get(&c)) {
+				break;
+			}
 			handle_rx_result(&cmd_rx, line_rx_feed(&cmd_rx, c), true);
 		}
 		if (gap) {
