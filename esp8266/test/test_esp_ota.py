@@ -6,10 +6,11 @@ import esp_ota
 
 class AuthHeaders(unittest.TestCase):
     def test_matches_reference_hmac(self):
-        sha, auth = esp_ota.auth_headers(bytes(range(32)), "test-key-1234")
+        nonce = bytes(range(100, 116))
+        sha, auth = esp_ota.auth_headers(bytes(range(32)), "test-key-1234", nonce.hex())
         self.assertEqual(sha, hashlib.sha256(bytes(range(32))).hexdigest())
-        # same vector as the firmware host test (test_hmac_known_vectors uses sha=bytes(range(32)))
-        want = hmac.new(b"test-key-1234", hashlib.sha256(bytes(range(32))).digest(), hashlib.sha256).hexdigest()
+        want = hmac.new(b"test-key-1234", nonce + hashlib.sha256(bytes(range(32))).digest(),
+                        hashlib.sha256).hexdigest()
         self.assertEqual(auth, want)
         self.assertEqual(len(auth), 64)
 

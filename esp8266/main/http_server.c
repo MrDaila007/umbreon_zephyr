@@ -160,6 +160,11 @@ static void http_server_task(void *arg)
         static char req[HTTP_REQ_MAX]; /* HTTP task only; OTA headers need more than 256 */
         int req_len = read_request(client_fd, req, sizeof(req));
 
+        if (req_len > 0 && ota_is_nonce_request(req, (size_t)req_len)) {
+            ota_handle_nonce(client_fd);
+            close(client_fd);
+            continue;
+        }
         if (req_len > 0 && try_ota(client_fd, req, req_len)) {
             close(client_fd);
             continue;

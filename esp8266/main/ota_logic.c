@@ -112,6 +112,11 @@ ota_parse_result_t ota_parse_request(const char *buf, size_t len, ota_request_t 
                 return OTA_PARSE_BAD_REQUEST;
             }
             have_sha = true;
+        } else if (name_is(line, nl, "x-ota-nonce")) {
+            if (out->has_nonce || !ota_hex_decode(v, vl, out->nonce, OTA_NONCE_LEN)) {
+                return OTA_PARSE_BAD_REQUEST;
+            }
+            out->has_nonce = true;
         } else if (name_is(line, nl, "x-ota-auth")) {
             if (have_auth || !ota_hex_decode(v, vl, out->auth, OTA_SHA256_LEN)) {
                 return OTA_PARSE_BAD_REQUEST;
@@ -187,38 +192,79 @@ bool ota_key_usable(const char *key)
 }
 
 void ota_hmac_sha256(ota_sha256_fn sha, const uint8_t *key, size_t key_len,
-                     const uint8_t msg[OTA_SHA256_LEN], uint8_t out[OTA_SHA256_LEN])
+                     const uint8_t *msg, size_t msg_len, uint8_t out[OTA_SHA256_LEN])
 {
     uint8_t k[64] = { 0 };
-    uint8_t buf[64 + OTA_SHA256_LEN];
+    uint8_t buf[64 + 64];
     uint8_t inner[OTA_SHA256_LEN];
 
+    if (msg_len > 64) {
+        memset(out, 0, OTA_SHA256_LEN);
+        return;
+    }
     if (key_len > sizeof(k)) {
         sha(key, key_len, k); /* remaining bytes stay zero */
     } else if (key_len > 0) {
         memcpy(k, key, key_len);
     }
     for (size_t i = 0; i < 64; i++) buf[i] = (uint8_t)(k[i] ^ 0x36);
-    memcpy(buf + 64, msg, OTA_SHA256_LEN);
-    sha(buf, sizeof(buf), inner);
+    memcpy(buf + 64, msg, msg_len);
+    sha(buf, 64 + msg_len, inner);
     for (size_t i = 0; i < 64; i++) buf[i] = (uint8_t)(k[i] ^ 0x5c);
     memcpy(buf + 64, inner, OTA_SHA256_LEN);
-    sha(buf, sizeof(buf), out);
+    sha(buf, 64 + OTA_SHA256_LEN, out);
     memset(k, 0, sizeof(k));
     memset(buf, 0, sizeof(buf));
 }
 
-bool ota_auth_ok(ota_sha256_fn sha, const char *key, const uint8_t image_sha[OTA_SHA256_LEN],
-                 const uint8_t auth[OTA_SHA256_LEN])
+bool ota_auth_ok(ota_sha256_fn sha, const char *key, const uint8_t nonce[OTA_NONCE_LEN],
+                 const uint8_t image_sha[OTA_SHA256_LEN], const uint8_t auth[OTA_SHA256_LEN])
 {
     if (!ota_key_usable(key)) {
         return false;
     }
+    uint8_t msg[OTA_NONCE_LEN + OTA_SHA256_LEN];
     uint8_t expect[OTA_SHA256_LEN];
-    ota_hmac_sha256(sha, (const uint8_t *)key, strlen(key), image_sha, expect);
+    memcpy(msg, nonce, OTA_NONCE_LEN);
+    memcpy(msg + OTA_NONCE_LEN, image_sha, OTA_SHA256_LEN);
+    ota_hmac_sha256(sha, (const uint8_t *)key, strlen(key), msg, sizeof(msg), expect);
     bool ok = ota_sha_equal(expect, auth);
     memset(expect, 0, sizeof(expect));
     return ok;
+}
+
+void ota_nonce_issue(ota_nonce_state_t *st, const uint8_t rnd[OTA_NONCE_LEN], uint32_t now_ms)
+{
+    memcpy(st->val, rnd, OTA_NONCE_LEN);
+    st->issued_ms = now_ms;
+    st->valid = true;
+}
+
+bool ota_nonce_consume(ota_nonce_state_t *st, const uint8_t presented[OTA_NONCE_LEN],
+                       uint32_t now_ms)
+{
+    if (!st->valid) {
+        return false;
+    }
+    uint8_t diff = 0;
+    for (size_t i = 0; i < OTA_NONCE_LEN; i++) {
+        diff |= (uint8_t)(st->val[i] ^ presented[i]);
+    }
+    if (diff != 0) {
+        return false; /* a wrong guess does not burn the outstanding nonce */
+    }
+    st->valid = false; /* consumed by this attempt, whatever happens next */
+    return (uint32_t)(now_ms - st->issued_ms) <= OTA_NONCE_TTL_MS;
+}
+
+bool ota_is_nonce_request(const char *buf, size_t len)
+{
+    static const char want[] = "GET /ota/nonce";
+    const size_t n = sizeof(want) - 1;
+    if (len < n || memcmp(buf, want, n) != 0) {
+        return false;
+    }
+    return len == n || buf[n] == ' ' || buf[n] == '?' || buf[n] == '\r' || buf[n] == '\n';
 }
 
 /* ── Boot state machine ───────────────────────────────────────────────────── */
@@ -263,11 +309,15 @@ bool ota_lkg_matches(const ota_lkg_rec_t *lkg, bool has_lkg, uint32_t slot_offse
 }
 
 ota_gate_t ota_upload_gate(ota_sha256_fn sha, const char *key, const ota_request_t *rq,
-                           bool state_ok, bool running_is_pending, bool busy)
+                           ota_nonce_state_t *nonce, uint32_t now_ms, bool state_ok,
+                           bool running_is_pending, bool busy)
 {
     if (!ota_key_usable(key)) return OTA_GATE_DISABLED;
     if (!state_ok) return OTA_GATE_STATE_BAD;
-    if (!ota_auth_ok(sha, key, rq->sha, rq->auth)) return OTA_GATE_BAD_AUTH;
+    if (!rq->has_nonce || !ota_nonce_consume(nonce, rq->nonce, now_ms)) {
+        return OTA_GATE_BAD_NONCE;
+    }
+    if (!ota_auth_ok(sha, key, rq->nonce, rq->sha, rq->auth)) return OTA_GATE_BAD_AUTH;
     if (running_is_pending) return OTA_GATE_PENDING;
     if (busy) return OTA_GATE_BUSY;
     return OTA_GATE_OK;

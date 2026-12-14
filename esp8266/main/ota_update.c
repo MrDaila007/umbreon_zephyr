@@ -33,6 +33,39 @@ static void sha256_oneshot(const uint8_t *data, size_t len, uint8_t out[OTA_SHA2
 
 static volatile bool s_busy = false;
 
+static void respond(int fd, int code, const char *reason, const char *msg);
+
+/* Single outstanding upload nonce; touched by the HTTP task only. */
+static ota_nonce_state_t s_nonce;
+
+static uint32_t now_ms(void)
+{
+    return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
+
+void ota_handle_nonce(int fd)
+{
+    if (!ota_key_usable(ota_key())) {
+        respond(fd, 403, "Forbidden", "OTA disabled: no OTA_KEY configured");
+        return;
+    }
+    if (!ota_boot_state_ok()) {
+        respond(fd, 503, "Service Unavailable", "OTA state unreadable, refusing updates");
+        return;
+    }
+    uint8_t rnd[OTA_NONCE_LEN];
+    esp_fill_random(rnd, sizeof(rnd));
+    ota_nonce_issue(&s_nonce, rnd, now_ms());
+    char hex[2 * OTA_NONCE_LEN + 1];
+    for (size_t i = 0; i < OTA_NONCE_LEN; i++) {
+        static const char d[] = "0123456789abcdef";
+        hex[2 * i] = d[rnd[i] >> 4];
+        hex[2 * i + 1] = d[rnd[i] & 0xF];
+    }
+    hex[2 * OTA_NONCE_LEN] = '\0';
+    respond(fd, 200, "OK", hex);
+}
+
 static void respond(int fd, int code, const char *reason, const char *msg)
 {
     char out[192];
@@ -81,7 +114,7 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
      * esp_ota_begin which erases flash): key present, HMAC over the X-SHA256
      * value valid, running image validated (it is the only known-good slot and
      * must never be overwritten while pending), no other upload running. */
-    switch (ota_upload_gate(sha256_oneshot, ota_key(), rq, ota_boot_state_ok(),
+    switch (ota_upload_gate(sha256_oneshot, ota_key(), rq, &s_nonce, now_ms(), ota_boot_state_ok(),
                        ota_boot_is_pending(), s_busy)) {
     case OTA_GATE_OK:
         break;
@@ -90,6 +123,9 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
         return;
     case OTA_GATE_STATE_BAD:
         respond(fd, 503, "Service Unavailable", "OTA state unreadable, refusing updates");
+        return;
+    case OTA_GATE_BAD_NONCE:
+        respond(fd, 403, "Forbidden", "nonce missing, expired or already used (GET /ota/nonce)");
         return;
     case OTA_GATE_BAD_AUTH:
         respond(fd, 403, "Forbidden", "authentication failed");
@@ -176,7 +212,7 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
     mbedtls_sha256_starts_ret(&w->sha, 0);
 
     uint32_t got = 0;
-    uint32_t deadline = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) + OTA_TOTAL_TIMEOUT_MS;
+    uint32_t deadline = now_ms() + OTA_TOTAL_TIMEOUT_MS;
     const char *why = NULL;
     for (;;) {
         mbedtls_sha256_update_ret(&w->sha, w->buf, have);
@@ -188,7 +224,7 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
         if (got >= rq->content_length) {
             break;
         }
-        if ((int32_t)((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) - deadline) > 0) {
+        if ((int32_t)(now_ms() - deadline) > 0) {
             why = "upload took too long";
             break;
         }

@@ -360,39 +360,58 @@ void test_hmac_known_vectors(void)
 {
     uint8_t msg[32], out[32], want[32], longkey[100];
     for (int i = 0; i < 32; i++) msg[i] = (uint8_t)i;
-    ota_hmac_sha256(sha256_ref, (const uint8_t *)"test-key-1234", 13, msg, out);
+    ota_hmac_sha256(sha256_ref, (const uint8_t *)"test-key-1234", 13, msg, 32, out);
     hex32("4cd8d50917ece72954e2f05d0425fe38a455648c1c3f510f7e7052bd29b706be", want);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(want, out, 32);
     memset(longkey, 0xaa, sizeof(longkey)); /* longer than the block size */
-    ota_hmac_sha256(sha256_ref, longkey, sizeof(longkey), msg, out);
+    ota_hmac_sha256(sha256_ref, longkey, sizeof(longkey), msg, 32, out);
     hex32("5ec3b680944108f0aaf49c58c01e54cf18af1617e2c17225b6264ab03591b211", want);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(want, out, 32);
 }
 
+static void test_nonce_bytes(uint8_t n[16]) { for (int i = 0; i < 16; i++) n[i] = (uint8_t)(100 + i); }
+
+void test_hmac_over_nonce_and_digest_vector(void)
+{
+    uint8_t msg[48], out[32], want[32];
+    test_nonce_bytes(msg);
+    for (int i = 0; i < 32; i++) msg[16 + i] = (uint8_t)i;
+    ota_hmac_sha256(sha256_ref, (const uint8_t *)"test-key-1234", 13, msg, 48, out);
+    hex32("238d46cf158c2e3fa6aab2624b1d29e9433978bce1ed53ae51cec7342aa52752", want);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(want, out, 32);
+    ota_hmac_sha256(sha256_ref, (const uint8_t *)"k", 1, msg, 65, out); /* too long */
+    uint8_t zero[32] = { 0 };
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(zero, out, 32);
+}
+
 void test_auth_accepts_correct_hmac_only(void)
 {
-    uint8_t img[32], good[32], bad[32];
+    uint8_t img[32], nonce[16], good[32], bad[32];
     for (int i = 0; i < 32; i++) img[i] = (uint8_t)i;
-    hex32("4cd8d50917ece72954e2f05d0425fe38a455648c1c3f510f7e7052bd29b706be", good);
-    TEST_ASSERT_TRUE(ota_auth_ok(sha256_ref, "test-key-1234", img, good));
+    test_nonce_bytes(nonce);
+    hex32("238d46cf158c2e3fa6aab2624b1d29e9433978bce1ed53ae51cec7342aa52752", good);
+    TEST_ASSERT_TRUE(ota_auth_ok(sha256_ref, "test-key-1234", nonce, img, good));
     memcpy(bad, good, 32); bad[31] ^= 1;
-    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, "test-key-1234", img, bad));
+    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, "test-key-1234", nonce, img, bad));
     memset(bad, 0, 32);
-    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, "test-key-1234", img, bad));
-    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, "other-key", img, good));      /* wrong key */
+    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, "test-key-1234", nonce, img, bad));
+    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, "other-key", nonce, img, good));      /* wrong key */
     img[0] ^= 1;
-    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, "test-key-1234", img, good));  /* different image */
+    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, "test-key-1234", nonce, img, good));  /* different image */
+    img[0] ^= 1;
+    nonce[0] ^= 1;
+    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, "test-key-1234", nonce, img, good));  /* different nonce */
 }
 
 void test_auth_disabled_for_unusable_key(void)
 {
-    uint8_t img[32] = { 0 }, auth[32];
+    uint8_t img[32] = { 0 }, nonce[16] = { 0 }, auth[32], msg[48] = { 0 };
     /* even a correct HMAC for the placeholder/empty key must be refused */
-    ota_hmac_sha256(sha256_ref, (const uint8_t *)OTA_KEY_PLACEHOLDER, strlen(OTA_KEY_PLACEHOLDER), img, auth);
-    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, OTA_KEY_PLACEHOLDER, img, auth));
-    ota_hmac_sha256(sha256_ref, (const uint8_t *)"", 0, img, auth);
-    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, "", img, auth));
-    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, NULL, img, auth));
+    ota_hmac_sha256(sha256_ref, (const uint8_t *)OTA_KEY_PLACEHOLDER, strlen(OTA_KEY_PLACEHOLDER), msg, 48, auth);
+    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, OTA_KEY_PLACEHOLDER, nonce, img, auth));
+    ota_hmac_sha256(sha256_ref, (const uint8_t *)"", 0, msg, 48, auth);
+    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, "", nonce, img, auth));
+    TEST_ASSERT_FALSE(ota_auth_ok(sha256_ref, NULL, nonce, img, auth));
 }
 
 void test_key_usable(void)
@@ -404,24 +423,107 @@ void test_key_usable(void)
     TEST_ASSERT_TRUE(ota_key_usable("k"));
 }
 
+/* ── Nonce ── */
+
+void test_nonce_single_use_and_expiry(void)
+{
+    ota_nonce_state_t st = { 0 };
+    uint8_t n[16], other[16];
+    test_nonce_bytes(n);
+    memcpy(other, n, 16); other[15] ^= 1;
+    TEST_ASSERT_FALSE(ota_nonce_consume(&st, n, 0));            /* none issued */
+    ota_nonce_issue(&st, n, 1000);
+    TEST_ASSERT_FALSE(ota_nonce_consume(&st, other, 1100));     /* wrong value ...  */
+    TEST_ASSERT_TRUE(ota_nonce_consume(&st, n, 1200));          /* ... does not burn it */
+    TEST_ASSERT_FALSE(ota_nonce_consume(&st, n, 1300));         /* reuse */
+    ota_nonce_issue(&st, n, 5000);
+    TEST_ASSERT_TRUE(ota_nonce_consume(&st, n, 5000 + OTA_NONCE_TTL_MS));  /* last valid ms */
+    ota_nonce_issue(&st, n, 5000);
+    TEST_ASSERT_FALSE(ota_nonce_consume(&st, n, 5000 + OTA_NONCE_TTL_MS + 1)); /* expired */
+    TEST_ASSERT_FALSE(ota_nonce_consume(&st, n, 5001));         /* and consumed */
+}
+
+void test_nonce_only_one_outstanding(void)
+{
+    ota_nonce_state_t st = { 0 };
+    uint8_t a[16], b[16];
+    memset(a, 1, 16); memset(b, 2, 16);
+    ota_nonce_issue(&st, a, 0);
+    ota_nonce_issue(&st, b, 10);
+    TEST_ASSERT_FALSE(ota_nonce_consume(&st, a, 20));
+    TEST_ASSERT_TRUE(ota_nonce_consume(&st, b, 20));
+}
+
+void test_nonce_request_path(void)
+{
+    TEST_ASSERT_TRUE(ota_is_nonce_request("GET /ota/nonce HTTP/1.1\r\n", strlen("GET /ota/nonce HTTP/1.1\r\n")));
+    TEST_ASSERT_TRUE(ota_is_nonce_request("GET /ota/nonce?x=1 HTTP/1.1", strlen("GET /ota/nonce?x=1 HTTP/1.1")));
+    TEST_ASSERT_FALSE(ota_is_nonce_request("GET /ota/noncex HTTP/1.1", strlen("GET /ota/noncex HTTP/1.1")));
+    TEST_ASSERT_FALSE(ota_is_nonce_request("GET /ota HTTP/1.1", strlen("GET /ota HTTP/1.1")));
+    TEST_ASSERT_FALSE(ota_is_nonce_request("POST /ota/nonce HTTP/1.1", strlen("POST /ota/nonce HTTP/1.1")));
+    TEST_ASSERT_FALSE(ota_is_nonce_request("GET /ota/non", strlen("GET /ota/non")));
+}
+
+void test_parse_nonce_header(void)
+{
+    ota_request_t r;
+    const char *ok = "POST /ota HTTP/1.1\r\nContent-Length: 5\r\n" MAND
+                     "X-OTA-Nonce: 000102030405060708090a0b0c0d0e0f\r\n\r\n";
+    TEST_ASSERT_EQUAL_INT(OTA_PARSE_OK, parse(ok, &r));
+    TEST_ASSERT_TRUE(r.has_nonce);
+    TEST_ASSERT_EQUAL_UINT8(0x0f, r.nonce[15]);
+    /* absent: the parser accepts, the gate rejects (403) */
+    TEST_ASSERT_EQUAL_INT(OTA_PARSE_OK, parse("POST /ota HTTP/1.1\r\nContent-Length: 5\r\n" MAND "\r\n", &r));
+    TEST_ASSERT_FALSE(r.has_nonce);
+    const char *bad[] = { "X-OTA-Nonce: 00\r\n", "X-OTA-Nonce: zz0102030405060708090a0b0c0d0e0f\r\n",
+        "X-OTA-Nonce: 000102030405060708090a0b0c0d0e0f00\r\n",
+        "X-OTA-Nonce: 000102030405060708090a0b0c0d0e0f\r\nX-OTA-Nonce: 000102030405060708090a0b0c0d0e0f\r\n" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char req[400];
+        snprintf(req, sizeof(req), "POST /ota HTTP/1.1\r\nContent-Length: 5\r\n" MAND "%s\r\n", bad[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(OTA_PARSE_BAD_REQUEST, parse(req, &r), bad[i]);
+    }
+}
+
 /* ── Upload gate and last-known-good ── */
 
+static ota_nonce_state_t g_ns;
+#define NOW 10000u
+
+/* A client-side request for `body`: fresh nonce issued by the device, headers
+ * built the way tools/esp_ota.py builds them. */
 static void make_req(ota_request_t *rq, const char *key, const uint8_t *body, size_t n)
 {
+    uint8_t msg[48];
     memset(rq, 0, sizeof(*rq));
+    test_nonce_bytes(rq->nonce);
+    rq->has_nonce = true;
+    ota_nonce_issue(&g_ns, rq->nonce, NOW);
     sha256_ref(body, n, rq->sha);
-    ota_hmac_sha256(sha256_ref, (const uint8_t *)key, strlen(key), rq->sha, rq->auth);
+    memcpy(msg, rq->nonce, 16);
+    memcpy(msg + 16, rq->sha, 32);
+    ota_hmac_sha256(sha256_ref, (const uint8_t *)key, strlen(key), msg, 48, rq->auth);
+}
+
+static ota_gate_t gate(const char *key, ota_request_t *rq, uint32_t now, bool state_ok, bool pending, bool busy)
+{
+    return ota_upload_gate(sha256_ref, key, rq, &g_ns, now, state_ok, pending, busy);
 }
 
 void test_gate_ok_and_order(void)
 {
     ota_request_t rq;
     make_req(&rq, "k1", (const uint8_t *)"image", 5);
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_OK, ota_upload_gate(sha256_ref, "k1", &rq, true, false, false));
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_DISABLED, ota_upload_gate(sha256_ref, OTA_KEY_PLACEHOLDER, &rq, true, true, true));
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, ota_upload_gate(sha256_ref, "other", &rq, true, true, true));
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_PENDING, ota_upload_gate(sha256_ref, "k1", &rq, true, true, true));
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_BUSY, ota_upload_gate(sha256_ref, "k1", &rq, true, false, true));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_OK, gate("k1", &rq, NOW + 5, true, false, false));
+
+    make_req(&rq, "k1", (const uint8_t *)"image", 5);
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_DISABLED, gate(OTA_KEY_PLACEHOLDER, &rq, NOW, false, true, true));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_STATE_BAD, gate("k1", &rq, NOW, false, true, true));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, gate("other", &rq, NOW, true, true, true));
+    make_req(&rq, "k1", (const uint8_t *)"image", 5);
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_PENDING, gate("k1", &rq, NOW, true, true, true));
+    make_req(&rq, "k1", (const uint8_t *)"image", 5);
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BUSY, gate("k1", &rq, NOW, true, false, true));
 }
 
 void test_gate_rejects_garbage_auth_before_any_state_change(void)
@@ -429,24 +531,42 @@ void test_gate_rejects_garbage_auth_before_any_state_change(void)
     ota_request_t rq;
     make_req(&rq, "k1", (const uint8_t *)"image", 5);
     rq.auth[0] ^= 0x80;
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, ota_upload_gate(sha256_ref, "k1", &rq, true, false, false));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, gate("k1", &rq, NOW, true, false, false));
+    make_req(&rq, "k1", (const uint8_t *)"image", 5);
     memset(rq.auth, 0, 32);
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, ota_upload_gate(sha256_ref, "k1", &rq, true, false, false));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, gate("k1", &rq, NOW, true, false, false));
 }
 
-void test_replayed_headers_with_wrong_body_pass_gate_but_fail_digest(void)
+void test_gate_nonce_missing_expired_reused(void)
 {
-    /* attacker replays a captured sha+auth pair: the gate passes (the pair is
-     * genuine) but the digest of the body they actually send does not match */
     ota_request_t rq;
-    make_req(&rq, "k1", (const uint8_t *)"genuine image", 13);
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_OK, ota_upload_gate(sha256_ref, "k1", &rq, true, false, false));
-    uint8_t evil[32];
-    sha256_ref((const uint8_t *)"\xE9 evil image", 13, evil);
-    TEST_ASSERT_FALSE(ota_sha_equal(evil, rq.sha));
-    uint8_t good[32];
-    sha256_ref((const uint8_t *)"genuine image", 13, good);
-    TEST_ASSERT_TRUE(ota_sha_equal(good, rq.sha));
+    make_req(&rq, "k1", (const uint8_t *)"image", 5);
+    rq.has_nonce = false;
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_NONCE, gate("k1", &rq, NOW, true, false, false));
+
+    make_req(&rq, "k1", (const uint8_t *)"image", 5);              /* expired */
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_NONCE, gate("k1", &rq, NOW + OTA_NONCE_TTL_MS + 1, true, false, false));
+
+    make_req(&rq, "k1", (const uint8_t *)"image", 5);              /* reused: replay of a good upload */
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_OK, gate("k1", &rq, NOW + 1, true, false, false));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_NONCE, gate("k1", &rq, NOW + 2, true, false, false));
+
+    make_req(&rq, "k1", (const uint8_t *)"image", 5);              /* never issued / unknown value */
+    rq.nonce[3] ^= 0xFF;
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_NONCE, gate("k1", &rq, NOW, true, false, false));
+}
+
+void test_gate_consumes_nonce_on_any_attempt_that_presents_it(void)
+{
+    ota_request_t rq;
+    make_req(&rq, "k1", (const uint8_t *)"image", 5);
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_PENDING, gate("k1", &rq, NOW, true, true, false));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_NONCE, gate("k1", &rq, NOW, true, false, false));
+    make_req(&rq, "k1", (const uint8_t *)"image", 5);
+    rq.auth[5] ^= 1;                                               /* bad auth also burns it */
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, gate("k1", &rq, NOW, true, false, false));
+    rq.auth[5] ^= 1;
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_NONCE, gate("k1", &rq, NOW, true, false, false));
 }
 
 void test_lkg_rollback_needs_matching_record(void)

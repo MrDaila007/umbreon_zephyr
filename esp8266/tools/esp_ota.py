@@ -35,19 +35,41 @@ def load_key(key_file, environ=None):
     return key or None
 
 
-def auth_headers(image, key):
-    """X-SHA256 / X-OTA-Auth values: sha256(image), HMAC-SHA256(key, that digest)."""
+def auth_headers(image, key, nonce_hex):
+    """X-SHA256 / X-OTA-Auth values: sha256(image) and
+    HMAC-SHA256(key, nonce || sha256(image)); the nonce comes from GET /ota/nonce."""
+    nonce = bytes.fromhex(nonce_hex)
+    if len(nonce) != 16:
+        raise ValueError("nonce must be 16 bytes")
     digest = hashlib.sha256(image).digest()
-    mac = hmac.new(key.encode("utf-8"), digest, hashlib.sha256).digest()
+    mac = hmac.new(key.encode("utf-8"), nonce + digest, hashlib.sha256).digest()
     return digest.hex(), mac.hex()
 
 
+def fetch_nonce(host, port, timeout=30):
+    """Ask the device for its single-use upload nonce (valid about 30 s)."""
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+    try:
+        conn.request("GET", "/ota/nonce")
+        resp = conn.getresponse()
+        body = resp.read().decode("ascii", "replace").strip()
+    finally:
+        conn.close()
+    if resp.status != 200:
+        raise RuntimeError("nonce request failed: HTTP %d: %s" % (resp.status, body))
+    if len(body) != 32 or any(c not in "0123456789abcdefABCDEF" for c in body):
+        raise RuntimeError("unexpected nonce reply: %r" % body[:64])
+    return body
+
+
 def upload(host, port, image, key, timeout=30, progress=True):
-    sha_hex, auth_hex = auth_headers(image, key)
+    nonce_hex = fetch_nonce(host, port, timeout)
+    sha_hex, auth_hex = auth_headers(image, key, nonce_hex)
     conn = http.client.HTTPConnection(host, port, timeout=timeout)
     conn.putrequest("POST", "/ota", skip_accept_encoding=True)
     conn.putheader("Content-Length", str(len(image)))
     conn.putheader("X-SHA256", sha_hex)
+    conn.putheader("X-OTA-Nonce", nonce_hex)
     conn.putheader("X-OTA-Auth", auth_hex)
     conn.putheader("Content-Type", "application/octet-stream")
     conn.endheaders()

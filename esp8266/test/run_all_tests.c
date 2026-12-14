@@ -99,13 +99,19 @@ extern void test_auth_disabled_for_unusable_key(void);
 extern void test_key_usable(void);
 extern void test_gate_ok_and_order(void);
 extern void test_gate_rejects_garbage_auth_before_any_state_change(void);
-extern void test_replayed_headers_with_wrong_body_pass_gate_but_fail_digest(void);
 extern void test_lkg_rollback_needs_matching_record(void);
 extern void test_boot_power_on_resets_are_not_counted(void);
 extern void test_rollback_switches_before_touching_the_record(void);
 extern void test_rollback_refused_or_failed_switch_keeps_pending_without_loop(void);
 extern void test_boot_rec_sane(void);
 extern void test_stop_timer_asserts_immediately_then_every_period(void);
+extern void test_gate_consumes_nonce_on_any_attempt_that_presents_it(void);
+extern void test_gate_nonce_missing_expired_reused(void);
+extern void test_hmac_over_nonce_and_digest_vector(void);
+extern void test_nonce_only_one_outstanding(void);
+extern void test_nonce_request_path(void);
+extern void test_nonce_single_use_and_expiry(void);
+extern void test_parse_nonce_header(void);
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -215,12 +221,18 @@ int main(void)
     RUN_TEST(test_key_usable);
     RUN_TEST(test_gate_ok_and_order);
     RUN_TEST(test_gate_rejects_garbage_auth_before_any_state_change);
-    RUN_TEST(test_replayed_headers_with_wrong_body_pass_gate_but_fail_digest);
     RUN_TEST(test_lkg_rollback_needs_matching_record);
     RUN_TEST(test_boot_power_on_resets_are_not_counted);
     RUN_TEST(test_rollback_switches_before_touching_the_record);
     RUN_TEST(test_rollback_refused_or_failed_switch_keeps_pending_without_loop);
     RUN_TEST(test_boot_rec_sane);
     RUN_TEST(test_stop_timer_asserts_immediately_then_every_period);
+    RUN_TEST(test_gate_consumes_nonce_on_any_attempt_that_presents_it);
+    RUN_TEST(test_gate_nonce_missing_expired_reused);
+    RUN_TEST(test_hmac_over_nonce_and_digest_vector);
+    RUN_TEST(test_nonce_only_one_outstanding);
+    RUN_TEST(test_nonce_request_path);
+    RUN_TEST(test_nonce_single_use_and_expiry);
+    RUN_TEST(test_parse_nonce_header);
     return UNITY_END();
 }

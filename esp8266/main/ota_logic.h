@@ -10,10 +10,13 @@
 #include <stdint.h>
 
 /* ── Upload request ─────────────────────────────────────────────────────────
- * POST /ota with a strict Content-Length and two mandatory headers:
- *   X-SHA256:   64 hex digits, SHA-256 of the .bin
- *   X-OTA-Auth: 64 hex digits, HMAC-SHA256(OTA_KEY, sha256 of the .bin)
- * The HMAC is checked again at the end of the upload (ota_auth_ok). */
+ * POST /ota with a strict Content-Length and these headers:
+ *   X-SHA256:    64 hex digits, SHA-256 of the .bin (mandatory)
+ *   X-OTA-Nonce: 32 hex digits, from GET /ota/nonce (single use, 30 s)
+ *   X-OTA-Auth:  64 hex digits, HMAC-SHA256(OTA_KEY, nonce || sha256 of the .bin)
+ * A missing nonce is rejected by the gate (403), not by the parser. */
+#define OTA_NONCE_LEN     16
+#define OTA_NONCE_TTL_MS  30000
 
 /* OTA_KEY value shipped in wifi_config_example.h: the endpoint stays disabled
  * while the key is empty or still this placeholder. */
@@ -38,6 +41,8 @@ typedef struct {
     uint32_t content_length;
     uint8_t  sha[OTA_SHA256_LEN];   /* X-SHA256 (mandatory) */
     uint8_t  auth[OTA_SHA256_LEN];  /* X-OTA-Auth (mandatory) */
+    bool     has_nonce;
+    uint8_t  nonce[OTA_NONCE_LEN];  /* X-OTA-Nonce */
     size_t   body_offset;  /* index of the first body byte inside the buffer */
 } ota_request_t;
 
@@ -51,15 +56,33 @@ bool ota_key_usable(const char *key);
  * implementation in the host tests). */
 typedef void (*ota_sha256_fn)(const uint8_t *data, size_t len, uint8_t out[OTA_SHA256_LEN]);
 
-/* HMAC-SHA256 of a 32-byte message (the image digest). Keys longer than 64
- * bytes are hashed first, as in RFC 2104. */
+/* HMAC-SHA256 of a message of at most 64 bytes (nonce || image digest = 48).
+ * Keys longer than 64 bytes are hashed first, as in RFC 2104. A longer message
+ * yields an all-zero MAC. */
 void ota_hmac_sha256(ota_sha256_fn sha, const uint8_t *key, size_t key_len,
-                     const uint8_t msg[OTA_SHA256_LEN], uint8_t out[OTA_SHA256_LEN]);
+                     const uint8_t *msg, size_t msg_len, uint8_t out[OTA_SHA256_LEN]);
 
-/* True when `auth` equals HMAC(key, image_sha) (constant-time compare);
+/* True when `auth` equals HMAC(key, nonce || image_sha) (constant-time compare);
  * false for an unusable key. */
-bool ota_auth_ok(ota_sha256_fn sha, const char *key, const uint8_t image_sha[OTA_SHA256_LEN],
-                 const uint8_t auth[OTA_SHA256_LEN]);
+bool ota_auth_ok(ota_sha256_fn sha, const char *key, const uint8_t nonce[OTA_NONCE_LEN],
+                 const uint8_t image_sha[OTA_SHA256_LEN], const uint8_t auth[OTA_SHA256_LEN]);
+
+/* ── Nonce (replay protection) ──────────────────────────────────────────────
+ * Exactly one outstanding nonce. Issuing replaces it. It is consumed by the
+ * first upload attempt that presents it (success or failure) and expires after
+ * OTA_NONCE_TTL_MS. A wrong nonce does not burn the outstanding one. */
+typedef struct {
+    bool     valid;
+    uint8_t  val[OTA_NONCE_LEN];
+    uint32_t issued_ms;
+} ota_nonce_state_t;
+
+void ota_nonce_issue(ota_nonce_state_t *st, const uint8_t rnd[OTA_NONCE_LEN], uint32_t now_ms);
+bool ota_nonce_consume(ota_nonce_state_t *st, const uint8_t presented[OTA_NONCE_LEN],
+                       uint32_t now_ms);
+
+/* True for "GET /ota/nonce" followed by space, '?' or end of the request line. */
+bool ota_is_nonce_request(const char *buf, size_t len);
 
 /* Decode exactly 2*n hex digits (either case). False on any other input. */
 bool ota_hex_decode(const char *hex, size_t hex_len, uint8_t *out, size_t n);
@@ -119,18 +142,19 @@ bool ota_lkg_matches(const ota_lkg_rec_t *lkg, bool has_lkg, uint32_t slot_offse
  * Evaluated right after parsing, BEFORE any state change (stop flag, partition
  * lookup, esp_ota_begin which erases flash). The pre-auth HMAC covers the
  * X-SHA256 header value; the body is bound to it by the end-of-upload digest
- * comparison. Order: key, state, auth, pending, busy. */
+ * comparison. Order: key, state, nonce (consumed here), auth, pending, busy. */
 typedef enum {
     OTA_GATE_OK = 0,
     OTA_GATE_DISABLED,   /* 403: no usable key */
     OTA_GATE_STATE_BAD,  /* 503: OTA state in NVS unreadable (fail closed) */
+    OTA_GATE_BAD_NONCE,  /* 403: nonce missing, expired, reused or unknown */
     OTA_GATE_BAD_AUTH,   /* 403 */
     OTA_GATE_PENDING,    /* 409: running image not validated yet (only good slot) */
     OTA_GATE_BUSY,       /* 409: another upload running */
 } ota_gate_t;
 
 ota_gate_t ota_upload_gate(ota_sha256_fn sha, const char *key, const ota_request_t *rq,
-                           bool state_ok, bool running_is_pending, bool busy);
+                           ota_nonce_state_t *nonce, uint32_t now_ms, bool state_ok, bool running_is_pending, bool busy);
 
 typedef enum {
     OTA_BOOT_RUN = 0,          /* nothing pending: run normally */
