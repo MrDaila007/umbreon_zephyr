@@ -14,29 +14,38 @@ static int failures;
 		}                                                                    \
 	} while (0)
 
-/* Recording io: every set()/sleep_ms() appended to a trace. */
+/* Recording io with a real pin model: the level each pin has at every moment
+ * (sleep, i.e. time passing) is captured, plus the GPIO0 level sampled at each
+ * RST rising edge (the ROM straps on it). */
 struct rec {
-	int n;
-	struct {
-		bool sleep;
-		bool rst_low;
-		bool boot_low;
-		uint32_t ms;
-	} ev[16];
+	bool rst_low, boot_low;     /* current pin state */
+	int n_sleep;
+	struct { bool rst_low, boot_low; uint32_t ms; } at_sleep[8];
+	int rising_edges;           /* RST low -> released */
+	bool boot_low_at_rising;    /* GPIO0 level when RST was released */
+	bool final_rst_low, final_boot_low;
 	uint32_t total_ms;
 };
 static void rec_set(void *c, bool r, bool b)
 {
 	struct rec *x = c;
-	x->ev[x->n].sleep = false;
-	x->ev[x->n].rst_low = r;
-	x->ev[x->n++].boot_low = b;
+
+	if (x->rst_low && !r) {
+		x->rising_edges++;
+		x->boot_low_at_rising = b;
+	}
+	x->rst_low = r;
+	x->boot_low = b;
+	x->final_rst_low = r;
+	x->final_boot_low = b;
 }
 static void rec_sleep(void *c, uint32_t ms)
 {
 	struct rec *x = c;
-	x->ev[x->n].sleep = true;
-	x->ev[x->n++].ms = ms;
+
+	x->at_sleep[x->n_sleep].rst_low = x->rst_low;
+	x->at_sleep[x->n_sleep].boot_low = x->boot_low;
+	x->at_sleep[x->n_sleep++].ms = ms;
 	x->total_ms += ms;
 }
 
@@ -46,13 +55,13 @@ static void test_reset(void)
 	struct esp_ctl_io io = { &r, rec_set, rec_sleep };
 
 	CHECK("reset ok", esp_ctl_execute(ESP_CTL_RESET, &io));
-	CHECK("reset events", r.n == 3);
-	CHECK("rst low, boot released", !r.ev[0].sleep && r.ev[0].rst_low && !r.ev[0].boot_low);
-	CHECK("rst pulse ~100ms", r.ev[1].sleep && r.ev[1].ms == 100);
-	CHECK("both released at end", !r.ev[2].rst_low && !r.ev[2].boot_low);
-	for (int i = 0; i < r.n; i++) {
-		CHECK("reset never strapping GPIO0", r.ev[i].sleep || !r.ev[i].boot_low);
-	}
+	CHECK("one sleep", r.n_sleep == 1);
+	CHECK("RST low for ~100ms", r.at_sleep[0].rst_low && r.at_sleep[0].ms == 100);
+	/* The real check: GPIO0 is never low at any point of a normal reset. */
+	CHECK("GPIO0 released while RST low", !r.at_sleep[0].boot_low);
+	CHECK("one RST release", r.rising_edges == 1);
+	CHECK("GPIO0 high at RST release (normal boot)", !r.boot_low_at_rising);
+	CHECK("both released at end", !r.final_rst_low && !r.final_boot_low);
 }
 
 static void test_bootloader(void)
@@ -61,13 +70,15 @@ static void test_bootloader(void)
 	struct esp_ctl_io io = { &r, rec_set, rec_sleep };
 
 	CHECK("boot ok", esp_ctl_execute(ESP_CTL_BOOTLOADER, &io));
-	CHECK("boot events", r.n == 5);
-	/* GPIO0 low BEFORE RST is asserted and still low after RST release. */
-	CHECK("gpio0+rst low first", r.ev[0].rst_low && r.ev[0].boot_low);
-	CHECK("rst pulse", r.ev[1].sleep && r.ev[1].ms == 100);
-	CHECK("rst released, gpio0 held", !r.ev[2].rst_low && r.ev[2].boot_low);
-	CHECK("gpio0 hold 100..200ms", r.ev[3].sleep && r.ev[3].ms >= 100 && r.ev[3].ms <= 200);
-	CHECK("all released", !r.ev[4].rst_low && !r.ev[4].boot_low);
+	CHECK("two sleeps", r.n_sleep == 2);
+	CHECK("phase 1: RST and GPIO0 low ~100ms",
+	      r.at_sleep[0].rst_low && r.at_sleep[0].boot_low && r.at_sleep[0].ms == 100);
+	CHECK("phase 2: RST released, GPIO0 still low 100..200ms",
+	      !r.at_sleep[1].rst_low && r.at_sleep[1].boot_low && r.at_sleep[1].ms >= 100 &&
+	      r.at_sleep[1].ms <= 200);
+	CHECK("one RST release", r.rising_edges == 1);
+	CHECK("GPIO0 low when RST rises (ROM strap)", r.boot_low_at_rising);
+	CHECK("both released at end", !r.final_rst_low && !r.final_boot_low);
 }
 
 static void test_plan_bounds(void)
@@ -80,7 +91,8 @@ static void test_plan_bounds(void)
 	CHECK("cap too small", esp_ctl_plan(ESP_CTL_RESET, s, 2) == 0);
 	CHECK("null out", esp_ctl_plan(ESP_CTL_RESET, NULL, 3) == 0);
 	CHECK("bad op", esp_ctl_plan((enum esp_ctl_op)9, s, 3) == 0);
-	CHECK("bad op exec", !esp_ctl_execute((enum esp_ctl_op)9, &io) && r.n == 0);
+	CHECK("bad op exec", !esp_ctl_execute((enum esp_ctl_op)9, &io) && r.n_sleep == 0 &&
+	      r.rising_edges == 0);
 	CHECK("null io", !esp_ctl_execute(ESP_CTL_RESET, NULL));
 	CHECK("null set", !esp_ctl_execute(ESP_CTL_RESET, &bad));
 	for (int op = 0; op < 2; op++) {

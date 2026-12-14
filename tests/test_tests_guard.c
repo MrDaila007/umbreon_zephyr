@@ -703,6 +703,52 @@ static void boot_calibration_commit_point(void)
 	(void)test_guard_end();
 }
 
+/* ESP flash bridge lockout: only from idle, then every motion entry point
+ * refuses until control_flash_unlock(); the control state machine is intact. */
+static void flash_lock_refuses_motion(void)
+{
+	reset();
+	writes = 0;
+	assert(control_is_ready());
+
+	/* Not idle: refused, and nothing is left locked. */
+	assert(control_request_start()); /* countdown */
+	assert(!control_try_flash_lock() && control_is_ready());
+	control_cancel_start_request();
+	assert(control_bench_esc(1600));
+	assert(!control_try_flash_lock() && control_is_ready()); /* raw hold */
+	control_cmd_stop("test");
+	assert(test_guard_begin(test_guard_epoch()));
+	assert(!control_try_flash_lock() && control_is_ready()); /* $TEST active */
+	(void)test_guard_end();
+	reset();
+
+	assert(control_try_flash_lock());
+	assert(!control_is_ready() && esc_us == NEUTRAL_SPEED && steer_out == 0);
+	assert(!control_try_flash_lock()); /* no nesting */
+	writes = 0;
+	assert(!control_request_start());
+	control_cmd_monitor();
+	assert(!control_is_monitor());
+	assert(!control_set_drv_enabled(true));
+	drv_enabled = true; /* isolate the readiness term */
+	assert(!control_set_manual(0, 1.0f));
+	drv_enabled = false;
+	assert(!control_bench_esc(1600) && !control_bench_servo(90));
+	assert(!control_request_recovery() && !recovery_pending);
+	assert(!control_try_begin_test(test_guard_epoch()));
+	assert(writes == 0 && esc_us == NEUTRAL_SPEED);
+	assert(control_set_drv_enabled(false)); /* stopping stays allowed */
+
+	control_flash_unlock();
+	assert(control_is_ready());
+	control_flash_unlock(); /* idempotent */
+	assert(control_is_ready());
+	assert(control_request_start());
+	control_cancel_start_request();
+	reset();
+}
+
 int main(void)
 {
 	refuse_actuators_before_control_init();
@@ -713,11 +759,12 @@ int main(void)
 	queue_purge();
 	busy_and_names();
 	refuse_modes_during_test();
+	flash_lock_refuses_motion();
 	stop_from_other_thread();
 	assert(queued_start_ran);
 	puts("PASS production $TEST guard: actuators and recovery refused before control_init, "
 	     "boot ESC calibration aborts on every stop source, "
 	     "STOP/menu/cutoff/recovery/DRVOFF cancel every test "
 	     "immediately, no write after stop, queue purge, stale epoch, idle-only start, "
-	     "name table, mode entry refused, cross-thread stop");
+	     "name table, mode entry refused, flash-bridge lockout, cross-thread stop");
 }
