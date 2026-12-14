@@ -37,3 +37,15 @@ void wifi_status_get_copy(struct wifi_status *out);
 
 /* Single UART receive thread publishes decoded ESP status lines. */
 void wifi_status_update(const char *line);
+
+#ifdef CONFIG_APP_ESP_FLASH_BRIDGE
+/* Bench ESP flash bridge (src/esp_flash_bridge.c). Callable from the UART0
+ * debug thread only, as a pair, with the bridge owning UART1 in between:
+ *   suspend: wifi_cmd_send() becomes a no-op, UART1 IRQs are disabled and
+ *            queued TX bytes are discarded; the RX ring is left untouched.
+ *   resume:  restores the UART1 callback and RX interrupt. */
+void wifi_cmd_uart1_suspend(void);
+void wifi_cmd_uart1_resume(void);
+/* Write str straight to UART0 (not to the ESP); thread context. */
+void wifi_cmd_console_send(const char *str);
+#endif

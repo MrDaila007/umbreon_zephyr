@@ -95,10 +95,11 @@ build-race:
 	cd $(ZEPHYR_DIR) && \
 	west build -b $(BOARD) -d $(BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=ON $(SENSOR_POLL_ARG) $(FW_CHANNEL_ARG)
 
+# Bench builds carry the ESP flash bridge ($ESPFLASH/$ESPRST); race builds never.
 build-bench:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \
 	cd $(ZEPHYR_DIR) && \
-	west build -b $(BOARD) -d $(BENCH_BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=OFF $(SENSOR_POLL_ARG) $(FW_CHANNEL_ARG)
+	west build -b $(BOARD) -d $(BENCH_BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=OFF -DCONFIG_APP_ESP_FLASH_BRIDGE=y $(SENSOR_POLL_ARG) $(FW_CHANNEL_ARG)
 
 build-usb:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \

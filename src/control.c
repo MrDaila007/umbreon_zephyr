@@ -54,6 +54,9 @@ static bool raw_hold;
 static int64_t last_raw_ms;
 /* Set by control_init() once both threads exist; guarded by start_state_mutex. */
 static bool control_ready;
+/* ESP flash bridge session: control_ready is held false (every motion entry
+ * point refuses) until control_flash_unlock(). Guarded by start_state_mutex. */
+static bool flash_locked;
 
 enum control_start_state {
 	CTRL_START_IDLE = 0,
@@ -1143,6 +1146,35 @@ bool control_is_ready(void)
 	bool ready = control_ready;
 	k_mutex_unlock(&start_state_mutex);
 	return ready;
+}
+
+/* The bridge needs the car provably still for minutes: idle (no RUN,
+ * countdown, MONITOR, $DRV, held raw output, recovery) and no $TEST. Motion
+ * entry points all gate on control_ready, so clearing it blocks WiFi, UART0
+ * and OLED menu starts alike; the control thread keeps ticking (watchdog). */
+bool control_try_flash_lock(void)
+{
+	k_mutex_lock(&start_state_mutex, K_FOREVER);
+	bool ok = control_ready && !flash_locked && start_state == CTRL_START_IDLE &&
+		  !monitor_mode && !drv_enabled && !manual_mode && !recovery_pending &&
+		  !recovery_active && !raw_hold && !test_guard_running();
+	if (ok) {
+		neutralize_locked(); /* ESC neutral, servo centre, PID reset */
+		control_ready = false;
+		flash_locked = true;
+	}
+	k_mutex_unlock(&start_state_mutex);
+	return ok;
+}
+
+void control_flash_unlock(void)
+{
+	k_mutex_lock(&start_state_mutex, K_FOREVER);
+	if (flash_locked) {
+		flash_locked = false;
+		control_ready = true;
+	}
+	k_mutex_unlock(&start_state_mutex);
 }
 
 bool control_is_running(void)

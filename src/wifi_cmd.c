@@ -36,6 +36,9 @@
 #include "fault_inject.h"
 #include "line_rx.h"
 #include "cmd_parse.h"
+#ifdef CONFIG_APP_ESP_FLASH_BRIDGE
+#include "esp_flash_bridge.h"
+#endif
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
@@ -107,11 +110,18 @@ static K_THREAD_STACK_DEFINE(debug_uart_stack, CONFIG_APP_DEBUG_UART_STACK_SIZE)
 static struct k_thread debug_uart_thread_data;
 #endif
 
-#if IS_ENABLED(CONFIG_APP_WIFI_DEBUG_UART_MIRROR)
+#if IS_ENABLED(CONFIG_APP_WIFI_DEBUG_UART_MIRROR) || defined(CONFIG_APP_ESP_FLASH_BRIDGE)
 static K_MUTEX_DEFINE(debug_uart_tx_mutex);
 #endif
 
+#ifdef CONFIG_APP_ESP_FLASH_BRIDGE
+/* True while the flash bridge owns UART1 (suspend/resume below). Written
+ * under tx_mutex by the UART0 debug thread; read under tx_mutex. */
+static volatile bool uart1_suspended;
+#endif
+
 static void dispatch_command(const char *line);
+static void uart_isr(const struct device *dev, void *user_data);
 
 /* One line_rx result from a command UART. Lines that overflowed or were cut
  * by an RX overrun are never dispatched; the sender gets one $NAK:overflow.
@@ -122,6 +132,13 @@ static void handle_rx_result(const struct line_rx *rx, enum line_rx_result r, bo
 		wifi_cmd_send("$NAK:overflow\n");
 	} else if (r == LINE_RX_LINE) {
 		if (rx->buf[0] == '$') {
+#ifdef CONFIG_APP_ESP_FLASH_BRIDGE
+			/* UART0 only (never WiFi): $ESPFLASH / $ESPRST. May block the
+			 * calling debug thread for the whole flash session. */
+			if (!esp && esp_flash_bridge_cmd(rx->buf)) {
+				return;
+			}
+#endif
 			dispatch_command(rx->buf);
 		} else if (esp && rx->len >= 2 && rx->buf[0] == '#' && rx->buf[1] == ' ') {
 			wifi_status_update(rx->buf);
@@ -171,7 +188,7 @@ static bool request_test(const char *name)
 
 /* ─── Async TX helpers ────────────────────────────────────────────────────── */
 
-#if IS_ENABLED(CONFIG_APP_WIFI_DEBUG_UART_MIRROR)
+#if IS_ENABLED(CONFIG_APP_WIFI_DEBUG_UART_MIRROR) || defined(CONFIG_APP_ESP_FLASH_BRIDGE)
 static void debug_uart_send(const char *str)
 {
 	if (!debug_uart_dev) {
@@ -188,6 +205,11 @@ static void debug_uart_send(const char *str)
 
 void wifi_cmd_send(const char *str)
 {
+#ifdef CONFIG_APP_ESP_FLASH_BRIDGE
+	if (uart1_suspended) { /* bridge owns UART1 and UART0: stay silent */
+		return;
+	}
+#endif
 #if IS_ENABLED(CONFIG_APP_WIFI_DEBUG_UART_MIRROR)
 	debug_uart_send(str);
 #endif
@@ -197,6 +219,13 @@ void wifi_cmd_send(const char *str)
 	}
 
 	k_mutex_lock(&tx_mutex, K_FOREVER);
+
+#ifdef CONFIG_APP_ESP_FLASH_BRIDGE
+	if (uart1_suspended) {
+		k_mutex_unlock(&tx_mutex);
+		return;
+	}
+#endif
 
 	/* Heads are producer-owned (tx_mutex); tails may advance in the ISR
 	 * meanwhile, which only frees space. All-or-nothing: a message either
@@ -218,6 +247,41 @@ void wifi_cmd_send(const char *str)
 
 	k_mutex_unlock(&tx_mutex);
 }
+
+#ifdef CONFIG_APP_ESP_FLASH_BRIDGE
+void wifi_cmd_uart1_suspend(void)
+{
+	if (!uart_dev) {
+		return;
+	}
+	k_mutex_lock(&tx_mutex, K_FOREVER);
+	uart1_suspended = true;
+	uart_irq_tx_disable(uart_dev);
+	uart_irq_rx_disable(uart_dev);
+	/* ISR is off: drop queued telemetry so it cannot reach the ESP later.
+	 * (tails are ISR-owned, heads are ours under tx_mutex.) */
+	tx_tail = tx_head;
+	ovf_tail = ovf_head;
+	k_mutex_unlock(&tx_mutex);
+}
+
+void wifi_cmd_uart1_resume(void)
+{
+	if (!uart_dev) {
+		return;
+	}
+	k_mutex_lock(&tx_mutex, K_FOREVER);
+	uart_irq_callback_set(uart_dev, uart_isr);
+	uart_irq_rx_enable(uart_dev);
+	uart1_suspended = false;
+	k_mutex_unlock(&tx_mutex);
+}
+
+void wifi_cmd_console_send(const char *str)
+{
+	debug_uart_send(str);
+}
+#endif
 
 uint32_t wifi_cmd_tx_drops(void)
 {
