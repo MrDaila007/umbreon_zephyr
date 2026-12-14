@@ -69,6 +69,7 @@ LOG_MODULE_REGISTER(esp_bridge, LOG_LEVEL_INF);
 #define BRIDGE_LOG_FLUSH_MS 100
 #define BRIDGE_FLUSH_MAX_MS 200 /* bounded final ring flush */
 #define BRIDGE_HOST_QUIET_MS 200 /* UART0 silence before motion unlock */
+#define BRIDGE_ESP_QUIET_MS 350 /* UART1 silence after esp_reset() */
 #define BRIDGE_DRAIN_MAX_MS 1000 /* bound for every end-of-session drain */
 
 static uint8_t h2e_store[BRIDGE_RING_SIZE];
@@ -331,8 +332,9 @@ static void cmd_espflash(void)
 	drain_until_quiet(host_dev, BRIDGE_HOST_QUIET_MS, BRIDGE_DRAIN_MAX_MS);
 
 	int rc = esp_reset(); /* boot the freshly flashed firmware */
-	k_msleep(50);
-	drain_rx_fifo(esp_dev); /* ROM boot banner is at 74880 baud: garbage */
+	/* The ROM boot banner (74880 baud) arrives as garbage: swallow it until
+	 * the line has been quiet, bounded, before the parser sees UART1 again. */
+	drain_until_quiet(esp_dev, BRIDGE_ESP_QUIET_MS, BRIDGE_DRAIN_MAX_MS * 2);
 	wifi_cmd_uart1_resume();
 
 	char msg[96];
