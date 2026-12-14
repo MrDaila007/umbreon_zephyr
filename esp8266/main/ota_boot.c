@@ -30,6 +30,7 @@ static volatile bool s_pending = false;
 static const char *volatile s_rollback_note = NULL;
 static volatile bool s_state_bad = false;
 static volatile bool s_counter_persisted = true; /* boot-time attempt write succeeded */
+static volatile uint8_t s_attempts_at_boot = 0; /* record's counter before this boot */
 static volatile bool s_heal = false; /* unreadable record: validation soak decides */
 static ota_boot_rec_t s_pending_rec; /* valid while s_pending */
 
@@ -256,6 +257,7 @@ void ota_boot_init(void)
      * (power-on, reset pin, brownout) is refunded by validate_task once the boot
      * has stayed up OTA_POWER_REFUND_MS, so battery power cycles do not burn
      * attempts but a fast crash/brownout loop still rolls back. */
+    s_attempts_at_boot = in.attempts;
     s_rst_kind = ota_classify_reset(map_reset_reason(esp_reset_reason()));
     ota_boot_action_t act = ota_boot_decide(&in, running->address, OTA_MAX_BOOT_ATTEMPTS, &out);
     if (act == OTA_BOOT_ROLLBACK) {
@@ -354,7 +356,8 @@ static void validate_task(void *arg)
     bool refunded = false;
     for (;;) {
         uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
-        if (s_pending && !refunded && ota_refund_due(s_rst_kind, now, OTA_POWER_REFUND_MS)) {
+        if (s_pending && !refunded && ota_refund_due(s_rst_kind, now, OTA_POWER_REFUND_MS) &&
+            ota_refund_permitted(s_rollback_note != NULL, s_attempts_at_boot, OTA_MAX_BOOT_ATTEMPTS)) {
             /* a power-type boot that stayed up long enough: give its attempt back */
             ota_boot_rec_t back = ota_boot_refund(&s_pending_rec);
             if (store_record(&back) == ESP_OK) {
