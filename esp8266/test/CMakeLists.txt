@@ -38,6 +38,7 @@ set(TEST_SOURCES
     test_bridge_version_fallback.c
     test_status_format.c
     test_ota_logic.c
+    sha256_ref.c
     run_all_tests.c
 )
 

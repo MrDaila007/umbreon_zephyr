@@ -68,7 +68,7 @@ extern void test_bridge_version_is_semver(void);
 extern void test_bridge_version_label_format(void);
 
 extern void test_ota_parse_ok_with_sha(void);
-extern void test_ota_parse_ok_without_sha_case_insensitive(void);
+extern void test_ota_parse_case_insensitive_and_trims(void);
 extern void test_ota_parse_not_ota(void);
 extern void test_ota_parse_incomplete(void);
 extern void test_ota_parse_content_length_strict(void);
@@ -91,6 +91,13 @@ extern void test_validate_needs_both_wifi_and_http(void);
 extern void test_validate_soak_restarts_when_condition_drops(void);
 extern void test_validate_times_out(void);
 
+extern void test_ota_parse_missing_sha_or_auth(void);
+extern void test_ota_parse_bad_auth_header(void);
+extern void test_sha256_ref_vector(void);
+extern void test_hmac_known_vectors(void);
+extern void test_auth_accepts_correct_hmac_only(void);
+extern void test_auth_disabled_for_unusable_key(void);
+extern void test_key_usable(void);
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -169,7 +176,7 @@ int main(void)
 
     /* OTA (pure logic) */
     RUN_TEST(test_ota_parse_ok_with_sha);
-    RUN_TEST(test_ota_parse_ok_without_sha_case_insensitive);
+    RUN_TEST(test_ota_parse_case_insensitive_and_trims);
     RUN_TEST(test_ota_parse_not_ota);
     RUN_TEST(test_ota_parse_incomplete);
     RUN_TEST(test_ota_parse_content_length_strict);
@@ -192,5 +199,12 @@ int main(void)
     RUN_TEST(test_validate_soak_restarts_when_condition_drops);
     RUN_TEST(test_validate_times_out);
 
+    RUN_TEST(test_ota_parse_missing_sha_or_auth);
+    RUN_TEST(test_ota_parse_bad_auth_header);
+    RUN_TEST(test_sha256_ref_vector);
+    RUN_TEST(test_hmac_known_vectors);
+    RUN_TEST(test_auth_accepts_correct_hmac_only);
+    RUN_TEST(test_auth_disabled_for_unusable_key);
+    RUN_TEST(test_key_usable);
     return UNITY_END();
 }

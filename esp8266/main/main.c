@@ -13,6 +13,7 @@
 #include "http_server.h"
 #include "ws_server.h"
 #include "led_task.h"
+#include "ota_boot.h"
 
 static const char *TAG = "main";
 
@@ -29,11 +30,18 @@ volatile bool        g_wifi_is_sta     = false;
 volatile bool        g_stop_pending    = false;
 volatile uint32_t    g_cmd_drops       = 0;
 volatile uint32_t    g_ws_frame_drops  = 0;
+volatile bool        g_ota_active      = false;
+volatile bool        g_wifi_ready      = false;
 
 /* ── Entry point ──────────────────────────────────────────────────────────── */
 
 void app_main(void)
 {
+    /* 0. OTA boot bookkeeping first: counts the boot of a pending image and
+     *    rolls back to the previous slot (and reboots) when it keeps failing */
+    ota_boot_init();
+    ota_validate_start();
+
     /* 1. Create inter-task queues BEFORE uart_driver_init() because
      *    uart_task starts immediately and accesses g_cmd_queue */
     g_line_queue_ws     = xQueueCreate(Q_LINE_DEPTH, sizeof(uart_line_t));
@@ -60,6 +68,7 @@ void app_main(void)
     /* 4. Initialise WiFi (blocks until connected or AP fallback) */
     uart_send_str("# Connecting to WiFi...\r\n");
     wifi_manager_init();
+    g_wifi_ready = true;
 
     /* 5. Print WiFi status over UART */
     static char status[WIFI_STATUS_MAX]; /* keep it off the main task stack */

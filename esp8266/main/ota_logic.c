@@ -58,7 +58,7 @@ ota_parse_result_t ota_parse_request(const char *buf, size_t len, ota_request_t 
     }
 
     memset(out, 0, sizeof(*out));
-    bool have_len = false, have_te = false, first = true;
+    bool have_len = false, have_te = false, first = true, have_sha = false, have_auth = false;
     size_t pos = 0;
 
     for (;;) {
@@ -108,15 +108,26 @@ ota_parse_result_t ota_parse_request(const char *buf, size_t len, ota_request_t 
         } else if (name_is(line, nl, "transfer-encoding")) {
             have_te = true;
         } else if (name_is(line, nl, "x-sha256")) {
-            if (out->has_sha || !ota_hex_decode(v, vl, out->sha, OTA_SHA256_LEN)) {
+            if (have_sha || !ota_hex_decode(v, vl, out->sha, OTA_SHA256_LEN)) {
                 return OTA_PARSE_BAD_REQUEST;
             }
-            out->has_sha = true;
+            have_sha = true;
+        } else if (name_is(line, nl, "x-ota-auth")) {
+            if (have_auth || !ota_hex_decode(v, vl, out->auth, OTA_SHA256_LEN)) {
+                return OTA_PARSE_BAD_REQUEST;
+            }
+            have_auth = true;
         }
     }
 
     if (have_te || !have_len) {
         return OTA_PARSE_NO_LENGTH;
+    }
+    if (!have_sha) {
+        return OTA_PARSE_NO_SHA;
+    }
+    if (!have_auth) {
+        return OTA_PARSE_NO_AUTH;
     }
     out->body_offset = pos;
     return OTA_PARSE_OK;
@@ -162,6 +173,48 @@ bool ota_sha_equal(const uint8_t *a, const uint8_t *b)
         diff |= (uint8_t)(a[i] ^ b[i]);
     }
     return diff == 0;
+}
+
+/* ── Authentication ───────────────────────────────────────────────────────── */
+
+bool ota_key_usable(const char *key)
+{
+    return key != NULL && key[0] != '\0' && strcmp(key, OTA_KEY_PLACEHOLDER) != 0;
+}
+
+void ota_hmac_sha256(ota_sha256_fn sha, const uint8_t *key, size_t key_len,
+                     const uint8_t msg[OTA_SHA256_LEN], uint8_t out[OTA_SHA256_LEN])
+{
+    uint8_t k[64] = { 0 };
+    uint8_t buf[64 + OTA_SHA256_LEN];
+    uint8_t inner[OTA_SHA256_LEN];
+
+    if (key_len > sizeof(k)) {
+        sha(key, key_len, k); /* remaining bytes stay zero */
+    } else if (key_len > 0) {
+        memcpy(k, key, key_len);
+    }
+    for (size_t i = 0; i < 64; i++) buf[i] = (uint8_t)(k[i] ^ 0x36);
+    memcpy(buf + 64, msg, OTA_SHA256_LEN);
+    sha(buf, sizeof(buf), inner);
+    for (size_t i = 0; i < 64; i++) buf[i] = (uint8_t)(k[i] ^ 0x5c);
+    memcpy(buf + 64, inner, OTA_SHA256_LEN);
+    sha(buf, sizeof(buf), out);
+    memset(k, 0, sizeof(k));
+    memset(buf, 0, sizeof(buf));
+}
+
+bool ota_auth_ok(ota_sha256_fn sha, const char *key, const uint8_t image_sha[OTA_SHA256_LEN],
+                 const uint8_t auth[OTA_SHA256_LEN])
+{
+    if (!ota_key_usable(key)) {
+        return false;
+    }
+    uint8_t expect[OTA_SHA256_LEN];
+    ota_hmac_sha256(sha, (const uint8_t *)key, strlen(key), image_sha, expect);
+    bool ok = ota_sha_equal(expect, auth);
+    memset(expect, 0, sizeof(expect));
+    return ok;
 }
 
 /* ── Boot state machine ───────────────────────────────────────────────────── */

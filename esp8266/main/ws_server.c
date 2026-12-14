@@ -231,6 +231,9 @@ static void ws_server_task(void *arg)
                     } else if (frame_len > 0) {
                         if (bridge_cmd_is_stop(frame_buf, frame_len)) {
                             g_stop_pending = true; /* bypasses the queue */
+                        } else if (g_ota_active) {
+                            /* firmware upload in progress: nothing reaches the car */
+                            g_cmd_drops++;
                         } else if (bridge_cmd_is_espver(frame_buf, frame_len)) {
                             /* bridge-local query: answer this client only */
                             char ver[WS_HELLO_MAX];
@@ -254,7 +257,9 @@ static void ws_server_task(void *arg)
         {
             uart_line_t msg;
             while (xQueueReceive(g_line_queue_ws, &msg, 0) == pdTRUE) {
-                ws_broadcast(msg.data, msg.len);
+                /* telemetry fan-out is paused during an OTA upload: it costs
+                 * lwIP buffers the upload needs; lines are discarded */
+                if (!g_ota_active) ws_broadcast(msg.data, msg.len);
             }
         }
     }

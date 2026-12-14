@@ -10,8 +10,14 @@
 #include <stdint.h>
 
 /* ── Upload request ─────────────────────────────────────────────────────────
- * POST /ota with a strict Content-Length and an optional X-SHA256 header
- * (64 hex digits) of the .bin. */
+ * POST /ota with a strict Content-Length and two mandatory headers:
+ *   X-SHA256:   64 hex digits, SHA-256 of the .bin
+ *   X-OTA-Auth: 64 hex digits, HMAC-SHA256(OTA_KEY, sha256 of the .bin)
+ * The HMAC is checked again at the end of the upload (ota_auth_ok). */
+
+/* OTA_KEY value shipped in wifi_config_example.h: the endpoint stays disabled
+ * while the key is empty or still this placeholder. */
+#define OTA_KEY_PLACEHOLDER "CHANGE-ME-OTA-KEY"
 
 #define OTA_SHA256_LEN     32
 #define OTA_MAX_CONTENT_LEN 0x3B9AC9FFUL /* 9 decimal digits: no overflow */
@@ -24,16 +30,36 @@ typedef enum {
     OTA_PARSE_BAD_REQUEST, /* malformed request line / header / sha */
     OTA_PARSE_NO_LENGTH,   /* Content-Length missing, or Transfer-Encoding used */
     OTA_PARSE_BAD_LENGTH,  /* Content-Length not strictly 1..9 digits, or repeated */
+    OTA_PARSE_NO_SHA,      /* X-SHA256 missing */
+    OTA_PARSE_NO_AUTH,     /* X-OTA-Auth missing */
 } ota_parse_result_t;
 
 typedef struct {
     uint32_t content_length;
-    bool     has_sha;
-    uint8_t  sha[OTA_SHA256_LEN];
+    uint8_t  sha[OTA_SHA256_LEN];   /* X-SHA256 (mandatory) */
+    uint8_t  auth[OTA_SHA256_LEN];  /* X-OTA-Auth (mandatory) */
     size_t   body_offset;  /* index of the first body byte inside the buffer */
 } ota_request_t;
 
 ota_parse_result_t ota_parse_request(const char *buf, size_t len, ota_request_t *out);
+
+/* True when the compile-time key may be used: non-NULL, non-empty and not the
+ * example placeholder. When false /ota answers 403 (fail closed). */
+bool ota_key_usable(const char *key);
+
+/* One-shot SHA-256 over a buffer (mbedtls in the firmware, a reference
+ * implementation in the host tests). */
+typedef void (*ota_sha256_fn)(const uint8_t *data, size_t len, uint8_t out[OTA_SHA256_LEN]);
+
+/* HMAC-SHA256 of a 32-byte message (the image digest). Keys longer than 64
+ * bytes are hashed first, as in RFC 2104. */
+void ota_hmac_sha256(ota_sha256_fn sha, const uint8_t *key, size_t key_len,
+                     const uint8_t msg[OTA_SHA256_LEN], uint8_t out[OTA_SHA256_LEN]);
+
+/* True when `auth` equals HMAC(key, image_sha) (constant-time compare);
+ * false for an unusable key. */
+bool ota_auth_ok(ota_sha256_fn sha, const char *key, const uint8_t image_sha[OTA_SHA256_LEN],
+                 const uint8_t auth[OTA_SHA256_LEN]);
 
 /* Decode exactly 2*n hex digits (either case). False on any other input. */
 bool ota_hex_decode(const char *hex, size_t hex_len, uint8_t *out, size_t n);
