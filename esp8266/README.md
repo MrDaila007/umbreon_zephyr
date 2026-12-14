@@ -42,6 +42,17 @@ make flash      # Flash to /dev/ttyUSB0
 make monitor    # Serial monitor @ 74880 baud
 ```
 
+### WiFi firmware update (OTA)
+
+Two OTA slots (2 x 0xF0000). The first flash with this layout is a full serial
+flash (`make flash`); after that `UMBREON_OTA_KEY=<key> make ota` uploads
+`build/umbreon_esp_web.bin` to `http://192.168.4.1/ota`. Uploads need the
+`OTA_KEY` from `include/wifi_config.h` (HMAC-SHA256 over the image digest);
+without a configured key OTA is disabled. A new image must pass a self-check
+within 3 boots or the bridge rolls back to the previous slot. Anyone on the AP
+can reach the endpoint, the key is what protects it; there is no downgrade
+protection. Full procedure, threat model and recovery: [docs/ota.md](docs/ota.md).
+
 ### Run Tests
 
 ```bash
@@ -90,7 +101,7 @@ docs/               Documentation
 
 ## Documentation
 
-Full documentation is in the [docs/](docs/) directory. Start with [architecture.md](docs/architecture.md) for system design, or [building.md](docs/building.md) for setup instructions.
+Full documentation is in the [docs/](docs/) directory (OTA: [ota.md](docs/ota.md)). Start with [architecture.md](docs/architecture.md) for system design, or [building.md](docs/building.md) for setup instructions.
 
 ## License
 

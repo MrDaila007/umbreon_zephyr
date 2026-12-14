@@ -51,14 +51,15 @@ Command the bridge answers itself (not sent to the car):
 | Command from client | Reply to clients |
 |---------------------|------------------|
 | `$RSSI` | `$RSSI:<dBm>` of the ESP's WiFi link |
-| `#ESPVER` | `#ESPVER:<label>`, sent to the asking client only (answered in the WebSocket task, never queued or forwarded to the car) |
+| `#ESPVER` | `#ESPVER:<label> heap=<free>/<min>` (bytes; the heap suffix was appended in 1.1.0), sent to the asking client only (answered in the WebSocket task, never queued or forwarded to the car) |
 
 ## HTTP server (port 80)
 
 - Any `GET` returns `200 OK` with the single-page UI (`PAGE_HTML` from
   `main/web_ui.cpp`, about 53 KB), streamed in 1 KB chunks (`HTTP_CHUNK_SIZE`).
-- Other methods return `405 Method Not Allowed`.
-- Request headers are read with a 3 s timeout; only the method is checked.
+- `POST /ota` is the authenticated firmware upload, see [ota.md](ota.md).
+  Other methods return `405 Method Not Allowed` (`Allow: GET, POST`).
+- Request headers (up to `HTTP_REQ_MAX` = 512 bytes) are read with a 3 s timeout.
 
 ## WebSocket server (port 81)
 
@@ -98,7 +99,7 @@ The bridge has its own semantic version, `ESP_VERSION` in
 format (same as the car's): `<version> (<git hash>) <channel>[+dirty|+nogit]`,
 for example `1.0.3 (abc1234) dev+dirty`. `+dirty` means `git status --porcelain`
 on `esp8266/` showed changes at configure time; `+nogit` means git was not
-available. It is shown in the WebSocket hello line, the `#ESPVER` reply, the
+available. The hello line and the `#ESPVER` reply end with ` heap=<free>/<min-ever-free>`. During a firmware upload the bridge broadcasts `# OTA: begin`, `# OTA: ok, rebooting` or `# OTA: failed: <reason>` and pauses telemetry (see [ota.md](ota.md)). It is shown in the WebSocket hello line, the `#ESPVER` reply, the
 `# ESP:` line of the UART boot banner and `#WIFISTATUS` reply, and the ESP log
 (`Bridge version ...`).
 
