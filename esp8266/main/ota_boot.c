@@ -9,8 +9,13 @@
 #include "esp_ota_ops.h"
 #include "nvs_flash.h"
 #include "nvs.h"
+#include "mbedtls/sha256.h"
+#include "esp_spi_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+
+#include <stdlib.h>
+#include <string.h>
 
 static const char *TAG = "ota_boot";
 
@@ -18,6 +23,8 @@ static const char *TAG = "ota_boot";
 #define NVS_KEY "rec"
 
 static bool s_pending = false;
+static bool s_rollback_refused = false;
+static ota_boot_rec_t s_pending_rec; /* valid while s_pending */
 
 static bool load_record(ota_boot_rec_t *rec)
 {
@@ -50,10 +57,108 @@ static esp_err_t store_record(const ota_boot_rec_t *rec)
     return err;
 }
 
-static bool slot_bootable(const esp_partition_t *p)
+#define NVS_KEY_LKG "lkg"
+#define HASH_CHUNK  1024
+
+static bool load_lkg(ota_lkg_rec_t *l)
 {
-    uint8_t b = 0;
-    return p != NULL && esp_partition_read(p, 0, &b, 1) == ESP_OK && ota_first_byte_ok(b);
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) {
+        return false;
+    }
+    size_t n = sizeof(*l);
+    bool ok = nvs_get_blob(h, NVS_KEY_LKG, l, &n) == ESP_OK && n == sizeof(*l);
+    nvs_close(h);
+    return ok;
+}
+
+static esp_err_t store_lkg(const ota_lkg_rec_t *l)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_blob(h, NVS_KEY_LKG, l, sizeof(*l));
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+    return err;
+}
+
+/* SHA-256 of the first `len` bytes of a slot. */
+static bool hash_slot(const esp_partition_t *p, uint32_t len, uint8_t out[OTA_SHA256_LEN])
+{
+    if (p == NULL || len == 0 || len > p->size) {
+        return false;
+    }
+    uint8_t *buf = malloc(HASH_CHUNK);
+    if (buf == NULL) {
+        return false;
+    }
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    mbedtls_sha256_starts_ret(&ctx, 0);
+    bool ok = true;
+    for (uint32_t off = 0; off < len && ok; off += HASH_CHUNK) {
+        uint32_t n = len - off < HASH_CHUNK ? len - off : HASH_CHUNK;
+        ok = esp_partition_read(p, off, buf, n) == ESP_OK &&
+             mbedtls_sha256_update_ret(&ctx, buf, n) == 0;
+        if ((off & 0x7FFF) == 0x7000) {
+            vTaskDelay(1); /* let the idle task / watchdog run during a long hash */
+        }
+    }
+    if (ok) {
+        ok = mbedtls_sha256_finish_ret(&ctx, out) == 0;
+    }
+    mbedtls_sha256_free(&ctx);
+    free(buf);
+    return ok;
+}
+
+static bool slot_proven_good(const esp_partition_t *slot)
+{
+    ota_lkg_rec_t l;
+    uint8_t d[OTA_SHA256_LEN];
+    if (slot == NULL || !load_lkg(&l) || l.offset != slot->address ||
+        !hash_slot(slot, l.length, d)) {
+        return false;
+    }
+    return ota_lkg_matches(&l, true, slot->address, d);
+}
+
+esp_err_t ota_boot_ensure_lkg(void)
+{
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    if (run == NULL) {
+        return ESP_FAIL;
+    }
+    if (slot_proven_good(run)) {
+        return ESP_OK;
+    }
+    /* No (or stale) record: the running image is validated (uploads are
+     * refused while pending), so describe it by hashing the whole slot. */
+    ota_lkg_rec_t l;
+    memset(&l, 0, sizeof(l));
+    l.offset = run->address;
+    l.length = run->size;
+    if (!hash_slot(run, l.length, l.sha)) {
+        return ESP_FAIL;
+    }
+    return store_lkg(&l);
+}
+
+void ota_boot_invalidate_slot(const esp_partition_t *slot)
+{
+    if (slot != NULL) {
+        esp_partition_erase_range(slot, 0, SPI_FLASH_SEC_SIZE);
+    }
+}
+
+bool ota_boot_rollback_refused(void)
+{
+    return s_rollback_refused;
 }
 
 void ota_boot_init(void)
@@ -77,8 +182,15 @@ void ota_boot_init(void)
 
     ota_boot_rec_t in, out;
     load_record(&in);
-    ota_boot_action_t act = ota_boot_decide(&in, running->address, slot_bootable(other),
+    ota_boot_action_t act = ota_boot_decide(&in, running->address, true,
                                             OTA_MAX_BOOT_ATTEMPTS, &out);
+    if (act == OTA_BOOT_ROLLBACK && !slot_proven_good(other)) {
+        /* Never boot a slot that is not proven to hold the last-known-good
+         * image: bricking is worse than running a pending image. */
+        act = ota_boot_decide(&in, running->address, false, OTA_MAX_BOOT_ATTEMPTS, &out);
+        s_rollback_refused = true;
+        ESP_LOGE(TAG, "rollback refused: previous slot not verified");
+    }
 
     bool changed = in.state != out.state || in.attempts != out.attempts ||
                    in.target_offset != out.target_offset;
@@ -95,6 +207,9 @@ void ota_boot_init(void)
         return;
     }
     s_pending = (act == OTA_BOOT_RUN_PENDING);
+    if (s_pending) {
+        s_pending_rec = out;
+    }
 }
 
 bool ota_boot_is_pending(void)
@@ -102,9 +217,10 @@ bool ota_boot_is_pending(void)
     return s_pending;
 }
 
-esp_err_t ota_boot_set_pending(const esp_partition_t *target)
+esp_err_t ota_boot_set_pending(const esp_partition_t *target, uint32_t image_len,
+                               const uint8_t image_sha[32])
 {
-    ota_boot_rec_t rec = ota_boot_pending(target->address, 0, NULL);
+    ota_boot_rec_t rec = ota_boot_pending(target->address, image_len, image_sha);
     return store_record(&rec);
 }
 
@@ -118,7 +234,9 @@ static void validate_task(void *arg)
             http_server_is_listening(), now, OTA_VALIDATE_SOAK_MS, OTA_VALIDATE_TIMEOUT_MS);
         if (r == OTA_VALIDATE_OK) {
             ota_boot_rec_t ok = ota_boot_valid();
-            if (store_record(&ok) == ESP_OK) {
+            ota_lkg_rec_t lkg = ota_lkg_from_pending(&s_pending_rec);
+            /* the validated image becomes the last-known-good record first */
+            if (store_lkg(&lkg) == ESP_OK && store_record(&ok) == ESP_OK) {
                 s_pending = false;
                 vTaskDelete(NULL);
                 return;

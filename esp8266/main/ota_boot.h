@@ -14,8 +14,27 @@ void ota_boot_init(void);
 /* True when the running image is a freshly OTA-written one not yet validated. */
 bool ota_boot_is_pending(void);
 
-/* Record that `target` was just written and is to be booted: PENDING, 0 boots. */
-esp_err_t ota_boot_set_pending(const esp_partition_t *target);
+/* Record that `target` was just written (image_len bytes, SHA-256 image_sha)
+ * and is to be booted: PENDING, 0 boots. When the image validates, this length
+ * and digest become the last-known-good record (the only slot a rollback may
+ * boot, and only while it still hashes to that digest). */
+esp_err_t ota_boot_set_pending(const esp_partition_t *target, uint32_t image_len,
+                               const uint8_t image_sha[32]);
+
+/* Before an upload may touch flash: make sure the last-known-good record
+ * describes the running (validated) image, hashing it when the record is
+ * missing or stale (e.g. after a serial flash). Takes ~1-2 s the first time. */
+esp_err_t ota_boot_ensure_lkg(void);
+
+/* Make a slot unbootable (erase its first sector): used on every failed or
+ * aborted upload so partial/unauthenticated bytes with a valid magic byte
+ * stay out of reach. */
+void ota_boot_invalidate_slot(const esp_partition_t *slot);
+
+/* True when a rollback was due but refused because the previous slot could not
+ * be proven good (no record, or its digest does not match). The pending image
+ * keeps running; app_main announces this on the UART. */
+bool ota_boot_rollback_refused(void);
 
 /* Start the self-validation task when the running image is pending (no-op
  * otherwise). Marks the image valid once WiFi is up and the HTTP server has

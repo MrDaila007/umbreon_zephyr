@@ -50,8 +50,12 @@ static void announce(const char *text)
     ws_broadcast(text, (uint16_t)strlen(text));
 }
 
-static void fail(int fd, int code, const char *reason, const char *msg)
+/* `slot` (may be NULL) is made unbootable: an aborted or rejected upload leaves
+ * partial bytes, possibly with a valid magic byte, in the inactive slot. */
+static void fail(int fd, const esp_partition_t *slot, int code, const char *reason,
+                 const char *msg)
 {
+    ota_boot_invalidate_slot(slot);
     char line[96];
     snprintf(line, sizeof(line), "# OTA: failed: %s", msg);
     respond(fd, code, reason, msg);
@@ -140,6 +144,14 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
         goto done;
     }
 
+    /* The rollback target must be provable: record/refresh the digest of the
+     * running image before anything is erased. */
+    if (ota_boot_ensure_lkg() != ESP_OK) {
+        respond(fd, 500, "Internal Server Error", "cannot record the running image");
+        free(w);
+        goto done;
+    }
+
     /* From here on the flash is modified: stop the car and quiet the WS side */
     g_stop_pending = true;
     g_ota_active = true;
@@ -148,7 +160,7 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
     esp_ota_handle_t handle;
     esp_err_t err = esp_ota_begin(part, rq->content_length, &handle);
     if (err != ESP_OK) {
-        fail(fd, 500, "Internal Server Error", "esp_ota_begin failed");
+        fail(fd, part, 500, "Internal Server Error", "esp_ota_begin failed");
         free(w);
         goto done;
     }
@@ -199,23 +211,23 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
      * 3.4 has no esp_ota_abort); it never changes the boot partition. */
     if (why != NULL) {
         esp_ota_end(handle);
-        fail(fd, 422, "Rejected", why);
+        fail(fd, part, 422, "Rejected", why);
         goto done;
     }
     err = esp_ota_end(handle);
     if (err != ESP_OK) {
-        fail(fd, 422, "Rejected", "image validation failed");
+        fail(fd, part, 422, "Rejected", "image validation failed");
         goto done;
     }
 
     /* Record PENDING before switching the boot slot: a stale record for a
      * slot that never became the boot slot is ignored by ota_boot_decide. */
-    if (ota_boot_set_pending(part) != ESP_OK) {
-        fail(fd, 500, "Internal Server Error", "cannot store OTA state");
+    if (ota_boot_set_pending(part, got, digest) != ESP_OK) {
+        fail(fd, part, 500, "Internal Server Error", "cannot store OTA state");
         goto done;
     }
     if (esp_ota_set_boot_partition(part) != ESP_OK) {
-        fail(fd, 500, "Internal Server Error", "cannot select new boot slot");
+        fail(fd, part, 500, "Internal Server Error", "cannot select new boot slot");
         goto done;
     }
 
