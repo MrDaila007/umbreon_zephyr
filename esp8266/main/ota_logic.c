@@ -267,6 +267,14 @@ bool ota_is_nonce_request(const char *buf, size_t len)
     return len == n || buf[n] == ' ' || buf[n] == '?' || buf[n] == '\r' || buf[n] == '\n';
 }
 
+ota_verdict_t ota_upload_verdict(bool received_ok, const ota_request_t *rq,
+                                 const uint8_t computed_sha[OTA_SHA256_LEN])
+{
+    if (!received_ok) return OTA_VERDICT_IO_ERROR;
+    if (!ota_sha_equal(computed_sha, rq->sha)) return OTA_VERDICT_DIGEST_MISMATCH;
+    return OTA_VERDICT_OK;
+}
+
 /* ── Boot state machine ───────────────────────────────────────────────────── */
 
 ota_boot_rec_t ota_boot_pending(uint32_t target_offset, uint32_t image_len,

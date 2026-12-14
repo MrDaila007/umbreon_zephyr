@@ -249,7 +249,7 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
     /* The pre-auth HMAC authenticated rq->sha; binding the received bytes to
      * it is this constant-time digest comparison (replayed headers with a
      * different body fail here). */
-    if (why == NULL && !ota_sha_equal(digest, rq->sha)) {
+    if (ota_upload_verdict(why == NULL, rq, digest) == OTA_VERDICT_DIGEST_MISMATCH) {
         why = "sha256 mismatch";
     }
     /* On any failure esp_ota_end is called only to free the OTA handle (SDK

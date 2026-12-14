@@ -603,3 +603,48 @@ void test_stop_timer_asserts_immediately_then_every_period(void)
     TEST_ASSERT_FALSE(ota_stop_due(&w, 0xFFFFFF80u, 1000));
     TEST_ASSERT_TRUE(ota_stop_due(&w, 0x000003F0u, 1000));
 }
+
+/* ── Verdict, replay and aborted uploads ── */
+
+void test_verdict_replayed_headers_with_a_different_body_is_rejected(void)
+{
+    /* genuine, still-valid headers (fresh nonce, correct HMAC) for image A ... */
+    static const uint8_t body_a[] = { 0xE9, 'g', 'e', 'n', 'u', 'i', 'n', 'e', ' ', 'i', 'm', 'g' };
+    /* ... but the attacker streams a different body of the same length */
+    static const uint8_t body_b[] = { 0xE9, 'e', 'v', 'i', 'l', ' ', ' ', ' ', ' ', 'i', 'm', 'g' };
+    ota_request_t rq;
+    make_req(&rq, "k1", body_a, sizeof(body_a));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_OK, gate("k1", &rq, NOW + 1, true, false, false));
+    uint8_t got[32];
+    sha256_ref(body_b, sizeof(body_b), got);
+    TEST_ASSERT_EQUAL_INT(OTA_VERDICT_DIGEST_MISMATCH, ota_upload_verdict(true, &rq, got));
+    sha256_ref(body_a, sizeof(body_a), got);
+    TEST_ASSERT_EQUAL_INT(OTA_VERDICT_OK, ota_upload_verdict(true, &rq, got));
+    /* a flash/transfer error is never OK, even when the digest happens to match */
+    TEST_ASSERT_EQUAL_INT(OTA_VERDICT_IO_ERROR, ota_upload_verdict(false, &rq, got));
+    /* one flipped bit in the body is caught */
+    uint8_t flipped[sizeof(body_a)];
+    memcpy(flipped, body_a, sizeof(flipped));
+    flipped[5] ^= 1;
+    sha256_ref(flipped, sizeof(flipped), got);
+    TEST_ASSERT_EQUAL_INT(OTA_VERDICT_DIGEST_MISMATCH, ota_upload_verdict(true, &rq, got));
+}
+
+void test_aborted_upload_never_becomes_a_rollback_target(void)
+{
+    /* slot 0 runs the good image A (lkg describes it); an upload into slot 1
+     * is aborted half-way: the slot holds partial bytes that still start with
+     * 0xE9 but hash to something else */
+    uint8_t a_sha[32], partial[32];
+    memset(a_sha, 0xA1, 32);
+    memset(partial, 0xB2, 32);
+    ota_boot_rec_t committed = ota_boot_pending(SLOT0, 5000, a_sha);
+    ota_lkg_rec_t lkg = ota_lkg_from_pending(&committed);
+    TEST_ASSERT_FALSE(ota_lkg_matches(&lkg, true, SLOT1, partial)); /* partial slot: refused */
+    TEST_ASSERT_FALSE(ota_lkg_matches(&lkg, true, SLOT1, a_sha));   /* even a copy of A elsewhere: record is for slot 0 */
+    TEST_ASSERT_TRUE(ota_lkg_matches(&lkg, true, SLOT0, a_sha));    /* the real one stays valid */
+    /* and an IO error verdict aborts before any record would be stored */
+    ota_request_t rq;
+    memset(&rq, 0, sizeof(rq));
+    TEST_ASSERT_EQUAL_INT(OTA_VERDICT_IO_ERROR, ota_upload_verdict(false, &rq, partial));
+}

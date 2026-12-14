@@ -112,6 +112,8 @@ extern void test_nonce_only_one_outstanding(void);
 extern void test_nonce_request_path(void);
 extern void test_nonce_single_use_and_expiry(void);
 extern void test_parse_nonce_header(void);
+extern void test_aborted_upload_never_becomes_a_rollback_target(void);
+extern void test_verdict_replayed_headers_with_a_different_body_is_rejected(void);
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -234,5 +236,7 @@ int main(void)
     RUN_TEST(test_nonce_request_path);
     RUN_TEST(test_nonce_single_use_and_expiry);
     RUN_TEST(test_parse_nonce_header);
+    RUN_TEST(test_aborted_upload_never_becomes_a_rollback_target);
+    RUN_TEST(test_verdict_replayed_headers_with_a_different_body_is_rejected);
     return UNITY_END();
 }

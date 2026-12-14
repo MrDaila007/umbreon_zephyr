@@ -102,6 +102,21 @@ ota_len_result_t ota_check_length(uint32_t len, uint32_t partition_size);
 bool ota_first_byte_ok(uint8_t b);
 bool ota_sha_equal(const uint8_t *a, const uint8_t *b);
 
+/* ── End-of-upload verdict ──────────────────────────────────────────────────
+ * The headers were authenticated up front; the received bytes are bound to
+ * them here: the SHA-256 computed while streaming must equal the authenticated
+ * X-SHA256 (constant-time compare). `received_ok` is false when the transfer or
+ * a flash write failed. Anything but OK aborts: boot slot untouched, target
+ * slot invalidated, no pending record. */
+typedef enum {
+    OTA_VERDICT_OK = 0,
+    OTA_VERDICT_IO_ERROR,
+    OTA_VERDICT_DIGEST_MISMATCH,
+} ota_verdict_t;
+
+ota_verdict_t ota_upload_verdict(bool received_ok, const ota_request_t *rq,
+                                 const uint8_t computed_sha[OTA_SHA256_LEN]);
+
 /* ── Boot state machine ─────────────────────────────────────────────────────
  * Persisted record (NVS "ota"/"rec"). After a successful upload the record
  * is PENDING for the new slot's flash offset. Every boot of that slot while
