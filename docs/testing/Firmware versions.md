@@ -27,9 +27,9 @@ Statuses are cumulative in the order built, host-tested, bench, soak, floor, tra
 
 | Item | Value |
 |---|---|
-| On the car now | 2.0.19 (`e1b8c36`) [VERIFIED: `$GET` `FWV=2.0.19 (e1b8c36)` in the 2026-12-12 passive capture, T-20261212-01] |
+| On the car now | 2.0.27 (`7035b65`, bench build with UART0 mirror, `dev+dirty`) [VERIFIED: `$BOOT` and `$GET` 2026-12-14, T-20261214-01]. Rollback: `fw/2.0.19` |
 | Last stable | 2.0.19 (`e1b8c36`), **STABLE, approved by the owner 2026-12-13**. Reason: the newest version with flashed evidence (bench, soak, floor) and no open regression; it fixes the watchdog resets of 2.0.18 (UMB-44). Open caveat: ToF bus stalls still occur (12 to 22 per hour on the bench, each recovered in about 1.8 s) |
-| Newest built | 2.0.27 (`3bea652`, `feature/zephyr-v4.4`, pushed 2026-12-13), host-tested, never flashed |
+| Newest built | 2.0.27 (`3bea652`/`7035b65`, `feature/zephyr-v4.4`), flashed 2026-12-14 (bench) |
 
 ## Versions, newest first
 
@@ -37,7 +37,7 @@ Statuses are cumulative in the order built, host-tested, bench, soak, floor, tra
 
 | FW | Commit(s) | Date | Branch | What changed | Highest status | Tests | Known problems | Flashed |
 |---|---|---|---|---|---|---|---|---|
-| 2.0.27 | `3bea652` | 2026-12-13 | `feature/zephyr-v4.4` (pushed), `feat/umb-65-fw-channel` | stricter STABLE tag check, dirty-unknown guard, channel arg, no CH/DIRTY in `$CFG` (UMB-65 review) | `host-tested` | — | — | N |
+| 2.0.27 | `3bea652` | 2026-12-13 | `feature/zephyr-v4.4` (pushed), `feat/umb-65-fw-channel` | stricter STABLE tag check, dirty-unknown guard, channel arg, no CH/DIRTY in `$CFG` (UMB-65 review) | `bench` (boot, NVS migration, `$SAVE`; no motion yet) | T-20261214-01 | needs `CONFIG_APP_WIFI_DEBUG_UART_MIRROR=y` for protocol on UART0 | Y (2026-12-14) |
 | 2.0.26 | `bbf10ee` | 2026-12-13 | `feat/umb-65-fw-channel` | firmware channel flag dev/stable, dirty marker, `make build-stable` gate (UMB-65) | `built` (superseded by 2.0.27) | — | — | N |
 | 2.0.25 | `d6f1af8` | 2026-12-13 | `feature/zephyr-v4.4` (pushed), `feat/umb-64-time-based-thresholds` | nominal-period EMA alpha, reject tick-like STK/STL, CRLF and comment cleanups | host-tested (`make test-host`, race and bench builds PASS, Step 20) | none on hardware | needs bench check of UMB-11 and the STK/STL migration (NVS v15) | N |
 | 2.0.24 | `2e6ff5a` | 2026-12-13 | same | report `$RUN` stuck_time in ms | built | none | | N |
