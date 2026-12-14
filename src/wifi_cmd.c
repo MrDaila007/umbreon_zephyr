@@ -78,8 +78,10 @@ static bool rx_skip_line;
  * half-assembled pre-suspend line exactly when it reaches that index, so a
  * line that starts after resume is never dropped, whatever the thread was
  * doing when resume ran. Mark is written before the flag. */
+#ifdef CONFIG_APP_ESP_FLASH_BRIDGE
 static volatile uint16_t rx_reset_mark;
 static atomic_t rx_reset_pending = ATOMIC_INIT(0);
+#endif
 
 /* Semaphore: ISR posts whenever it received any byte */
 static K_SEM_DEFINE(rx_data_sem, 0, 1);
