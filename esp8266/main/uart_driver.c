@@ -46,7 +46,7 @@ static void handle_line(const char *line, uint16_t len)
 
     /* Intercept #WIFISTATUS — reply to Pico, do NOT forward to clients */
     if (len == 11 && memcmp(line, "#WIFISTATUS", 11) == 0) {
-        char status[160];
+        char status[224];
         wifi_manager_get_status(status, sizeof(status));
         uart_send_str(status);
         return;

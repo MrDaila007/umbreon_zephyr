@@ -15,6 +15,10 @@
 /* True for exactly "$STOP", optionally followed by CR/LF. */
 bool bridge_cmd_is_stop(const char *data, uint16_t len);
 
+/* True for exactly "#ESPVER" (optional CR/LF): a query the bridge answers
+ * itself with "#ESPVER:<label>"; it is never forwarded to the car. */
+bool bridge_cmd_is_espver(const char *data, uint16_t len);
+
 /* Copy one client command to out as "<cmd>\r\n" for a single UART write.
  * Trailing CR/LF from the client is dropped. Returns the framed length, or
  * 0 when the command is empty, contains CR/LF/NUL inside (would become

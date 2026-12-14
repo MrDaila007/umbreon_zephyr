@@ -6,6 +6,7 @@
 
 #include "shared_state.h"
 #include "app_config.h"
+#include "bridge_version.h"
 #include "uart_driver.h"
 #include "wifi_manager.h"
 #include "http_server.h"
@@ -48,6 +49,8 @@ void app_main(void)
     uart_driver_init();
     uart_send_str("\r\n# -- Umbreon WiFi Bridge (RTOS) --\r\n");
     uart_send_str("# Board: Wemos D1 Mini / ESP8266 RTOS SDK\r\n");
+    uart_send_str("# ESP: " ESP_VERSION_LABEL "\r\n");
+    ESP_LOGI(TAG, "Bridge version %s", ESP_VERSION_LABEL);
 
     /* 3. Start LED task — shows CONNECTING state during WiFi init */
     g_led_state = LED_STATE_CONNECTING;
@@ -58,7 +61,7 @@ void app_main(void)
     wifi_manager_init();
 
     /* 5. Print WiFi status over UART */
-    char status[160];
+    char status[224];
     wifi_manager_get_status(status, sizeof(status));
     uart_send_str(status);
 

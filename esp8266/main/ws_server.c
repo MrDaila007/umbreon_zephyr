@@ -3,6 +3,7 @@
 #include "shared_state.h"
 #include "app_config.h"
 #include "bridge_cmd.h"
+#include "bridge_version.h"
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -172,7 +173,8 @@ static void ws_server_task(void *arg)
                         if (ws_do_handshake(client_fd) == 0) {
                             ws_add_client(client_fd);
                             const char *welcome =
-                                "# Umbreon WiFi Bridge \xe2\x80\x94 connected";
+                                "# Umbreon WiFi Bridge \xe2\x80\x94 connected, ESP="
+                                ESP_VERSION_LABEL;
                             ws_send_text(client_fd, welcome, (uint16_t)strlen(welcome));
                             fcntl(client_fd, F_SETFL, O_NONBLOCK);
                         } else {
@@ -205,6 +207,10 @@ static void ws_server_task(void *arg)
                     } else if (frame_len > 0) {
                         if (bridge_cmd_is_stop(frame_buf, frame_len)) {
                             g_stop_pending = true; /* bypasses the queue */
+                        } else if (bridge_cmd_is_espver(frame_buf, frame_len)) {
+                            /* bridge-local query: answer this client only */
+                            const char *ver = "#ESPVER:" ESP_VERSION_LABEL;
+                            ws_send_text(fd, ver, (uint16_t)strlen(ver));
                         } else {
                             static cmd_t cmd; /* WS task only: keep it off the stack */
                             cmd.len = frame_len;

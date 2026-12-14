@@ -80,6 +80,7 @@ button:active{background:#475569}
 <span id="rssi" style="font-size:11px;font-weight:600;padding:2px 6px;background:#0f172a;border-radius:4px" class="hid"></span>
 <span class="bg stp" id="R">STOP</span>
 <span id="fwV" style="font-size:11px;color:#94a3b8;padding:2px 6px;background:#0f172a;border-radius:4px" class="hid"></span>
+<span id="espV" style="font-size:11px;color:#94a3b8;padding:2px 6px;background:#0f172a;border-radius:4px" class="hid"></span>
 <span id="bV" style="font-weight:600" class="hid">--V</span>
 <span style="color:#64748b" id="F">#0</span>
 </div>
@@ -429,7 +430,10 @@ var hc=l.split(',');var sc=0;for(var i=0;i<hc.length;i++){if(hc[i].match(/^s\d+$
 if(sc>0)dSn(sc);
 // Parse WiFi status lines into header bar
 var m;
-if((m=l.match(/^# SSID:\s*(.+)/)))Q('nI').textContent=m[1].trim();
+if((m=l.match(/^# Umbreon WiFi Bridge.*ESP=(.+)$/)))uESP(m[1]);
+else if((m=l.match(/^#ESPVER:(.+)$/)))uESP(m[1]);
+else if((m=l.match(/^# ESP:\s*(.+)$/)))uESP(m[1]);
+else if((m=l.match(/^# SSID:\s*(.+)/)))Q('nI').textContent=m[1].trim();
 else if((m=l.match(/^# Mode:\s*(.+)/)))Q('nI').title='Mode: '+m[1].trim();
 else if((m=l.match(/^# RSSI:\s*(-?\d+)/)))uRSSI(parseInt(m[1]));
 return;
@@ -534,6 +538,13 @@ var t='Firmware '+v;
 if(rst)t+=' | reset '+rst;
 if(subj)t+=' | '+subj;
 el.title=t;
+}
+
+function uESP(label){
+var el=Q('espV');label=(label||'').trim();if(!el||!label)return;
+el.classList.remove('hid');
+el.textContent='ESP '+label.split(' ')[0];
+el.title='ESP bridge '+label;
 }
 
 function pBoot(d){

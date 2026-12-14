@@ -70,6 +70,16 @@ Statuses are cumulative in the order built, host-tested, bench, soak, floor, tra
 
 Commit to version was read from `git log --all -p -- src/version.h`. The commit that bumps the version is the build that was flashed, except for dev builds.
 
+## ESP8266 bridge
+
+The bridge firmware (`esp8266/`) has its own version, `ESP_VERSION` in `esp8266/include/bridge_version.h` (UMB-68), independent of the car `FW_VERSION`. Label: `1.0.0 (abc1234) dev[+dirty|+nogit]`. It is bumped by the pre-commit hook on commits touching `esp8266/main`, `esp8266/include` (except `wifi_config*`), `esp8266/CMakeLists.txt` or `esp8266/sdkconfig.defaults`; `BUMP_ESP_VERSION=0` skips it. Read it on the device: WebSocket hello line `ESP=<label>`, `#ESPVER` query, web UI header `ESP <version>`, boot line `# ESP: <label>`.
+
+Rule: one row per ESP build that is flashed. Update the row with every flash or test (same status legend as the car; host evidence only reaches `host-tested`). Dev (`+dirty`) builds are rows only if flashed.
+
+| ESP | Commit | Date | Built from | Status | Flashed | Notes |
+|---|---|---|---|---|---|---|
+| pre-1.0.0 (no version yet) | `dcad330` | 2026-12-14 | `dcad330`, label "pre-1.0.0" | `bench`: AP and new web page verified | Y (2026-12-14, via FTDI) | car bridge (UART link to the car) not yet verified |
+
 ## Local git tags
 
 Annotated, local only, never pushed. A tag marks a version that was flashed and tested, on the commit whose build was flashed.

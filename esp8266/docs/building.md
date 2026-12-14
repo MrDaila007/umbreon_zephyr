@@ -105,6 +105,27 @@ Exit with `Ctrl+]`.
 idf.py flash monitor
 ```
 
+## Bridge version (UMB-68)
+
+`ESP_VERSION` (`include/bridge_version.h`) is bumped by the repository
+pre-commit hook (`.githooks/pre-commit`, enable with
+`git config core.hooksPath .githooks`) when a commit stages changes in
+`esp8266/main/`, `esp8266/include/` (except `wifi_config*`),
+`esp8266/CMakeLists.txt` or `esp8266/sdkconfig.defaults`. Docs and test-only
+commits do not bump it. `BUMP_ESP_VERSION=0 git commit ...` skips only the
+ESP bump; `BUMP_FW_VERSION=0` skips both the car and the ESP bump.
+
+The git hash, dirty flag (`git status --porcelain` on `esp8266/`) and channel
+are generated at CMake configure time into `build/generated/bridge_version_git.h`
+(template `include/bridge_version_git.h.in`); the configure step prints
+`ESP bridge version: <hash> <channel>`. The channel is `dev` by default; pass
+`-DESP_CHANNEL=stable` only for a clean tree (the configure step refuses
+otherwise). The hash is read when CMake runs, so re-run `idf.py reconfigure`
+after committing to refresh it.
+
+Every ESP image that gets flashed needs a row in
+`docs/testing/Firmware versions.md` (section "ESP8266 bridge").
+
 ## SDK Configuration
 
 Key settings in `sdkconfig.defaults`:

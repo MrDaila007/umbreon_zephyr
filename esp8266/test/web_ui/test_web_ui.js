@@ -248,6 +248,30 @@ test('map: "All sensors" choice is persisted in localStorage', () => {
   assert.deepStrictEqual(saved, { mapAll: '1' });
 });
 
+test('header shows the ESP bridge version from the WS hello line', () => {
+  const u = load();
+  assert.ok(/hid/.test(u.el('espV').className) || u.el('espV').textContent === '');
+  u.rx('# Umbreon WiFi Bridge \u2014 connected, ESP=1.0.3 (abc1234) dev+dirty');
+  assert.strictEqual(u.el('espV').textContent, 'ESP 1.0.3');
+  assert.ok(u.el('espV').title.includes('1.0.3 (abc1234) dev+dirty'), u.el('espV').title);
+  assert.ok(!/hid/.test(u.el('espV').className));
+});
+
+test('header ESP version follows #ESPVER reply and is separate from the car FW', () => {
+  const u = load();
+  u.rx('$BOOT:FW=2.0.27 (7035b65)');
+  u.rx('#ESPVER:1.2.0 (def5678) dev');
+  assert.strictEqual(u.el('espV').textContent, 'ESP 1.2.0');
+  assert.ok(u.el('fwV').textContent.indexOf('2.0.27') >= 0, u.el('fwV').textContent);
+});
+
+test('ESP version line in the #WIFISTATUS block is shown and not sent to the car', () => {
+  const u = load();
+  u.rx('# ESP: 1.0.0 (abc1234) dev');
+  assert.strictEqual(u.el('espV').textContent, 'ESP 1.0.0');
+  assert.strictEqual(u.sent.length, 0);
+});
+
 test('generated table in web_ui.cpp is up to date with settings_params.def', () => {
   const r = require('child_process').spawnSync('python3',
     [path.join(__dirname, '../../../tools/gen_settings.py'), '--check'], { encoding: 'utf8' });

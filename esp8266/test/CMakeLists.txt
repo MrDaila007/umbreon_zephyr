@@ -32,6 +32,7 @@ set(TEST_SOURCES
     test_led_logic.c
     test_ws_frame.c
     test_bridge_cmd.c
+    test_bridge_version.c
     run_all_tests.c
 )
 

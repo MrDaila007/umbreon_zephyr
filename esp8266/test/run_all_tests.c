@@ -56,6 +56,9 @@ extern void test_bridge_cmd_size_matches_car_line_limit(void);
 extern void test_ws_frame_build_small(void);
 extern void test_ws_frame_build_extended(void);
 extern void test_ws_send_classify(void);
+extern void test_bridge_espver_exact(void);
+extern void test_bridge_version_is_semver(void);
+extern void test_bridge_version_label_format(void);
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -120,6 +123,11 @@ int main(void)
     RUN_TEST(test_ws_frame_build_small);
     RUN_TEST(test_ws_frame_build_extended);
     RUN_TEST(test_ws_send_classify);
+    RUN_TEST(test_bridge_espver_exact);
+
+    /* Bridge version label (UMB-68) */
+    RUN_TEST(test_bridge_version_is_semver);
+    RUN_TEST(test_bridge_version_label_format);
 
     return UNITY_END();
 }

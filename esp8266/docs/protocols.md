@@ -27,7 +27,7 @@ Lines the bridge handles itself and does **not** forward to clients:
 
 | Line from car | Bridge action |
 |---------------|---------------|
-| `#WIFISTATUS` | Replies on UART with the `# Mode:` / `# SSID:` / `# IP:` / `# RSSI:` / `# Status:` block ([status poll](../../docs/wifi-protocol.md#status-poll)) |
+| `#WIFISTATUS` | Replies on UART with the `# Mode:` / `# SSID:` / `# IP:` / `# RSSI:` / `# Status:` block plus a `# ESP: <label>` line with the bridge version (the car's parser ignores unknown keys; [status poll](../../docs/wifi-protocol.md#status-poll)) |
 | `$WIFICFG:<hex>` | Decrypts and stores WiFi credentials, replies `$WIFICFG:ACK` or `$WIFICFG:NAK` ([credential provisioning](../../docs/wifi-protocol.md#credential-provisioning)) |
 
 ### ESP → car (commands from clients)
@@ -51,6 +51,7 @@ Command the bridge answers itself (not sent to the car):
 | Command from client | Reply to clients |
 |---------------------|------------------|
 | `$RSSI` | `$RSSI:<dBm>` of the ESP's WiFi link |
+| `#ESPVER` | `#ESPVER:<label>`, sent to the asking client only (answered in the WebSocket task, never queued or forwarded to the car) |
 
 ## HTTP server (port 80)
 
@@ -69,7 +70,7 @@ RFC 6455, text frames only.
   with `101 Switching Protocols` and `Sec-WebSocket-Accept`. Headers must arrive
   within 5 s (`WS_HS_TIMEOUT_MS`).
 - Up to 4 clients at once (`WS_MAX_CLIENTS`); a fifth connection is closed.
-- After the handshake the bridge sends `# Umbreon WiFi Bridge — connected`.
+- After the handshake the bridge sends `# Umbreon WiFi Bridge — connected, ESP=<label>`, where `<label>` is the bridge build label (see [Bridge version](#bridge-version)).
 
 ### Client → bridge
 
@@ -89,6 +90,17 @@ RFC 6455, text frames only.
   stream stay open.
 - A partially sent frame is finished with a blocking send (200 ms timeout).
   If that fails, or any other send error occurs, the client is closed.
+
+### Bridge version
+
+The bridge has its own semantic version, `ESP_VERSION` in
+`include/bridge_version.h`, independent of the car's `FW_VERSION`. Label
+format (same as the car's): `<version> (<git hash>) <channel>[+dirty|+nogit]`,
+for example `1.0.3 (abc1234) dev+dirty`. `+dirty` means `git status --porcelain`
+on `esp8266/` showed changes at configure time; `+nogit` means git was not
+available. It is shown in the WebSocket hello line, the `#ESPVER` reply, the
+`# ESP:` line of the UART boot banner and `#WIFISTATUS` reply, and the ESP log
+(`Bridge version ...`).
 
 ## Not provided
 

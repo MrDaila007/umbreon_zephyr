@@ -2,6 +2,7 @@
 #include "wifi_cipher.h"
 #include "shared_state.h"
 #include "app_config.h"
+#include "bridge_version.h"
 
 #include "esp_wifi.h"
 #include "esp_event_loop.h"
@@ -268,6 +269,7 @@ void wifi_manager_get_status(char *buf, size_t buflen)
         int rssi = wifi_manager_get_rssi();
         snprintf(buf, buflen,
                  "# Mode: STA\r\n"
+                 "# ESP: " ESP_VERSION_LABEL "\r\n"
                  "# SSID: %s\r\n"
                  "# IP: %s\r\n"
                  "# RSSI: %d\r\n"
@@ -282,6 +284,7 @@ void wifi_manager_get_status(char *buf, size_t buflen)
         encrypt_field_hex(AP_PASS, 63, pass_hex, sizeof(pass_hex));
         snprintf(buf, buflen,
                  "# Mode: AP\r\n"
+                 "# ESP: " ESP_VERSION_LABEL "\r\n"
                  "# SSID: %s\r\n"
                  "# AP Pass: %s\r\n"
                  "# IP: %s\r\n"

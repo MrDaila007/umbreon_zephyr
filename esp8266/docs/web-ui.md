@@ -132,6 +132,7 @@ Real-time log viewer:
 - **RSSI bars**: Signal strength indicator (STA mode only)
 - **Battery voltage**: Parsed from `$BAT:` messages
 - **Firmware version**: Parsed from `$BOOT` metadata or `$GET` field `FWV`
+- **ESP bridge version**: `ESP <version>` next to the car firmware version (full label with hash and channel in the tooltip). Parsed from the WebSocket hello line (`ESP=<label>`), a `#ESPVER:<label>` reply or a `# ESP:` status line
 - **Connection dot**: Green when WebSocket is connected, red when disconnected
 
 ## WebSocket Reconnection

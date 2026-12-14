@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bump FW_VERSION in src/version.h."""
+"""Bump FW_VERSION in src/version.h (or ESP_VERSION in esp8266/include/bridge_version.h)."""
 
 from __future__ import annotations
 
@@ -8,12 +8,20 @@ import re
 from pathlib import Path
 
 
-VERSION_RE = re.compile(r'(#define\s+FW_VERSION\s+")(\d+)\.(\d+)\.(\d+)(")')
+def version_re(macro: str) -> re.Pattern[str]:
+    return re.compile(
+        r'(#define\s+' + re.escape(macro) + r'\s+")(\d+)\.(\d+)\.(\d+)(")'
+    )
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version_file", type=Path, help="Path to src/version.h")
+    parser.add_argument(
+        "--macro",
+        default="FW_VERSION",
+        help="Version macro to bump (default FW_VERSION; ESP_VERSION for the bridge)",
+    )
     parser.add_argument(
         "--part",
         choices=("major", "minor", "patch"),
@@ -33,10 +41,12 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def find_version(text: str) -> tuple[re.Match[str], tuple[int, int, int]]:
-    match = VERSION_RE.search(text)
+def find_version(
+    text: str, macro: str = "FW_VERSION"
+) -> tuple[re.Match[str], tuple[int, int, int]]:
+    match = version_re(macro).search(text)
     if not match:
-        raise SystemExit("FW_VERSION must be defined as major.minor.patch")
+        raise SystemExit(f"{macro} must be defined as major.minor.patch")
     return match, tuple(int(match.group(i)) for i in range(2, 5))
 
 
@@ -59,7 +69,7 @@ def bumped(version: tuple[int, int, int], part: str) -> tuple[int, int, int]:
 def main() -> None:
     args = parse_args()
     text = args.version_file.read_text(encoding="utf-8")
-    match, current = find_version(text)
+    match, current = find_version(text, args.macro)
     current_text = ".".join(str(part) for part in current)
 
     if args.show:
@@ -77,7 +87,7 @@ def main() -> None:
         text[: match.start()] + replacement + text[match.end() :],
         encoding="utf-8",
     )
-    print(f"FW_VERSION {current_text} -> {new_text}")
+    print(f"{args.macro} {current_text} -> {new_text}")
 
 
 if __name__ == "__main__":

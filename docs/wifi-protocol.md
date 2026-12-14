@@ -561,8 +561,12 @@ intercepts it and replies with a multi-line block:
 # SSID: <hex>
 # IP: 192.168.1.42
 # RSSI: -65
+# ESP: 1.0.0 (abc1234) dev
 # Status: ready
 ```
+
+`# ESP:` carries the bridge firmware label (UMB-68); `wifi_status_update()`
+ignores keys it does not know, so no car change is needed.
 
 In AP mode the `# RSSI:` line is omitted, `# AP Pass:` carries the XOR+hex
 encrypted AP password (same cipher as SSID), and IP is the AP gateway address

@@ -110,3 +110,16 @@ void test_ws_send_classify(void)
     TEST_ASSERT_EQUAL_INT(WS_SEND_FAILED, ws_classify_send(-1, ECONNRESET, 10));
     TEST_ASSERT_EQUAL_INT(WS_SEND_FAILED, ws_classify_send(-1, EPIPE, 10));
 }
+
+/* ── #ESPVER is answered by the bridge itself (UMB-68) ──────────────────── */
+
+void test_bridge_espver_exact(void)
+{
+    TEST_ASSERT_TRUE(bridge_cmd_is_espver("#ESPVER", 7));
+    TEST_ASSERT_TRUE(bridge_cmd_is_espver("#ESPVER\r\n", 9));
+    TEST_ASSERT_FALSE(bridge_cmd_is_espver("#ESPVERX", 8));
+    TEST_ASSERT_FALSE(bridge_cmd_is_espver("#ESPVE", 6));
+    TEST_ASSERT_FALSE(bridge_cmd_is_espver("$ESPVER", 7));
+    TEST_ASSERT_FALSE(bridge_cmd_is_espver("", 0));
+    TEST_ASSERT_FALSE(bridge_cmd_is_espver("#WIFISTATUS", 11));
+}

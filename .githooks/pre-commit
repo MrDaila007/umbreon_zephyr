@@ -1,13 +1,29 @@
 #!/usr/bin/env sh
 set -eu
 
+# BUMP_FW_VERSION=0 skips every automatic version bump (car and ESP bridge).
 if [ "${BUMP_FW_VERSION:-1}" = "0" ]; then
 	exit 0
 fi
 
-if [ ! -f src/version.h ] || [ ! -f tools/bump_version.py ]; then
-	exit 0
+# Car firmware: FW_VERSION patch bump on every commit.
+if [ -f src/version.h ] && [ -f tools/bump_version.py ]; then
+	python3 tools/bump_version.py --part patch src/version.h
+	git add src/version.h
 fi
 
-python3 tools/bump_version.py --part patch src/version.h
-git add src/version.h
+# ESP8266 bridge (UMB-68): ESP_VERSION patch bump only when the commit touches
+# bridge code: esp8266/main, esp8266/include (except wifi_config*; the staged
+# bridge_version.h itself does not trigger a bump), esp8266/CMakeLists.txt or
+# esp8266/sdkconfig.defaults. BUMP_ESP_VERSION=0 skips only this bump.
+ESP_VERSION_FILE=esp8266/include/bridge_version.h
+if [ "${BUMP_ESP_VERSION:-1}" != "0" ] && [ -f "$ESP_VERSION_FILE" ] && [ -f tools/bump_version.py ]; then
+	if git diff --cached --name-only --diff-filter=ACMRD | awk '
+		$0 == "'"$ESP_VERSION_FILE"'" { next }
+		/^esp8266\/include\/wifi_config/ { next }
+		/^esp8266\/main\// || /^esp8266\/include\// || $0 == "esp8266/CMakeLists.txt" || $0 == "esp8266/sdkconfig.defaults" { found = 1 }
+		END { exit found ? 0 : 1 }'; then
+		python3 tools/bump_version.py --macro ESP_VERSION --part patch "$ESP_VERSION_FILE"
+		git add "$ESP_VERSION_FILE"
+	fi
+fi
