@@ -114,6 +114,9 @@ extern void test_nonce_single_use_and_expiry(void);
 extern void test_parse_nonce_header(void);
 extern void test_aborted_upload_never_becomes_a_rollback_target(void);
 extern void test_verdict_replayed_headers_with_a_different_body_is_rejected(void);
+extern void test_heal_requires_the_soak_to_pass(void);
+extern void test_lkg_parse_drops_bad_records(void);
+extern void test_rec_parse_accepts_only_the_current_layout(void);
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -238,5 +241,8 @@ int main(void)
     RUN_TEST(test_parse_nonce_header);
     RUN_TEST(test_aborted_upload_never_becomes_a_rollback_target);
     RUN_TEST(test_verdict_replayed_headers_with_a_different_body_is_rejected);
+    RUN_TEST(test_heal_requires_the_soak_to_pass);
+    RUN_TEST(test_lkg_parse_drops_bad_records);
+    RUN_TEST(test_rec_parse_accepts_only_the_current_layout);
     return UNITY_END();
 }

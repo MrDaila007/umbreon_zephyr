@@ -30,6 +30,7 @@ static const char *TAG = "ota_boot";
 static volatile bool s_pending = false;
 static volatile bool s_rollback_refused = false;
 static volatile bool s_state_bad = false;
+static volatile bool s_heal = false; /* unreadable record: validation soak decides */
 static ota_boot_rec_t s_pending_rec; /* valid while s_pending */
 
 typedef enum { REC_NONE, REC_OK, REC_BAD } rec_load_t;
@@ -48,17 +49,20 @@ static rec_load_t load_record(ota_boot_rec_t *rec)
     if (err != ESP_OK) {
         return REC_BAD;
     }
-    ota_boot_rec_t tmp;
-    size_t n = sizeof(tmp);
-    err = nvs_get_blob(h, NVS_KEY, &tmp, &n);
+    uint8_t blob[sizeof(ota_boot_rec_t) + 16]; /* room to notice a longer (other layout) blob */
+    size_t n = sizeof(blob);
+    err = nvs_get_blob(h, NVS_KEY, blob, &n);
     nvs_close(h);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         return REC_NONE;
     }
-    if (err != ESP_OK || n != sizeof(tmp) || !ota_boot_rec_sane(&tmp)) {
+    if (err == ESP_ERR_NVS_INVALID_LENGTH) {
+        return REC_BAD; /* longer than the buffer: another layout, discard */
+    }
+    if (err != ESP_OK || ota_rec_parse(blob, n, rec) != OTA_REC_PARSE_OK) {
+        *rec = ota_boot_valid();
         return REC_BAD;
     }
-    *rec = tmp;
     return REC_OK;
 }
 
@@ -86,10 +90,23 @@ static bool load_lkg(ota_lkg_rec_t *l)
     if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) {
         return false;
     }
-    size_t n = sizeof(*l);
-    bool ok = nvs_get_blob(h, NVS_KEY_LKG, l, &n) == ESP_OK && n == sizeof(*l);
+    uint8_t blob[sizeof(ota_lkg_rec_t) + 16];
+    size_t n = sizeof(blob);
+    esp_err_t err = nvs_get_blob(h, NVS_KEY_LKG, blob, &n);
     nvs_close(h);
-    return ok;
+    /* a wrong-size / wrong-version / empty record is dropped: it never matches,
+     * so rollback is refused and ensure_lkg() recomputes and overwrites it */
+    return err == ESP_OK && ota_lkg_parse(blob, n, l) == OTA_REC_PARSE_OK;
+}
+
+static void drop_lkg(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_erase_key(h, NVS_KEY_LKG);
+        nvs_commit(h);
+        nvs_close(h);
+    }
 }
 
 static esp_err_t store_lkg(const ota_lkg_rec_t *l)
@@ -161,6 +178,7 @@ esp_err_t ota_boot_ensure_lkg(void)
      * refused while pending), so describe it by hashing the whole slot. */
     ota_lkg_rec_t l;
     memset(&l, 0, sizeof(l));
+    l.version = OTA_REC_VERSION;
     l.offset = run->address;
     l.length = run->size;
     if (!hash_slot(run, l.length, l.sha)) {
@@ -214,8 +232,13 @@ void ota_boot_init(void)
 
     ota_boot_rec_t in, out;
     if (load_record(&in) == REC_BAD) {
+        /* Unreadable / other-layout / corrupt record: never read as VALID and
+         * never a rollback. Uploads stay refused (503) until the running image
+         * passes the normal validation soak, which then overwrites the record
+         * with VALID (self-heal, see validate_task). */
         s_state_bad = true;
-        ESP_LOGE(TAG, "OTA record unreadable: no validation, no rollback, OTA disabled");
+        s_heal = true;
+        ESP_LOGE(TAG, "OTA record unreadable: discarding it, self-heal after validation");
         return;
     }
     ota_boot_action_t act = ota_boot_decide(&in, running->address, reset_counts_as_boot(),
@@ -277,6 +300,33 @@ void ota_announce_stack(const char *name, void *task_handle)
     }
 }
 
+/* Persist VALID. Normal case: VALID first, then the lkg record. Power loss in
+ * between leaves lkg describing the previous slot, which is harmless: the record
+ * says VALID so no rollback is ever attempted, and the next upload's
+ * ota_boot_ensure_lkg() sees lkg.offset != running slot and re-describes the
+ * running image. The reverse order could leave PENDING + lkg for the running
+ * slot, i.e. a rollback to an unrecorded slot that would be refused.
+ * Self-heal case: the old lkg record is dropped (ensure_lkg recomputes it). */
+static bool commit_valid(void)
+{
+    ota_boot_rec_t ok = ota_boot_valid();
+    if (store_record(&ok) != ESP_OK) {
+        return false;
+    }
+    if (s_heal) {
+        drop_lkg();
+        s_heal = false;
+        s_state_bad = false;
+    } else {
+        s_pending = false;
+        ota_lkg_rec_t lkg = ota_lkg_from_pending(&s_pending_rec);
+        if (store_lkg(&lkg) != ESP_OK) {
+            ESP_LOGE(TAG, "cannot store lkg (regenerated at next upload)");
+        }
+    }
+    return true;
+}
+
 static void validate_task(void *arg)
 {
     (void)arg;
@@ -285,21 +335,20 @@ static void validate_task(void *arg)
         uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
         ota_validate_result_t r = ota_validate_poll(&st, wifi_manager_is_up(),
             http_server_is_listening(), now, OTA_VALIDATE_SOAK_MS, OTA_VALIDATE_TIMEOUT_MS);
-        if (r == OTA_VALIDATE_OK) {
-            ota_boot_rec_t ok = ota_boot_valid();
-            /* VALID first, then the lkg record. Power loss in between leaves
-             * lkg describing the previous slot, which is harmless: the record
-             * says VALID so no rollback is ever attempted, and the next upload's
-             * ota_boot_ensure_lkg() sees lkg.offset != running slot and
-             * re-describes the running image. The reverse order could leave
-             * PENDING + lkg for the running slot, i.e. a rollback to an
-             * unrecorded slot that would be refused. */
-            if (store_record(&ok) == ESP_OK) {
-                s_pending = false;
-                ota_lkg_rec_t lkg = ota_lkg_from_pending(&s_pending_rec);
-                if (store_lkg(&lkg) != ESP_OK) {
-                    ESP_LOGE(TAG, "cannot store lkg (regenerated at next upload)");
-                }
+        if (s_heal) {
+            ota_heal_action_t h = ota_heal_next(r);
+            if (h == OTA_HEAL_COMMIT_VALID && commit_valid()) {
+                ws_announce("# OTA: state repaired");
+                vTaskDelete(NULL);
+                return;
+            }
+            if (h == OTA_HEAL_GIVE_UP) {
+                ESP_LOGE(TAG, "self-heal: validation did not pass, OTA stays disabled");
+                vTaskDelete(NULL);
+                return;
+            }
+        } else if (r == OTA_VALIDATE_OK) {
+            if (commit_valid()) {
                 ws_announce("# OTA: image validated");
                 ota_announce_stack("ota_val", NULL);
                 ota_announce_stack("http", http_server_task_handle());
@@ -316,7 +365,7 @@ static void validate_task(void *arg)
 
 void ota_validate_start(void)
 {
-    if (s_pending) {
+    if (s_pending || s_heal) {
         xTaskCreate(validate_task, "ota_val", STACK_OTA_VALIDATE, NULL, PRI_LED, NULL);
     }
 }

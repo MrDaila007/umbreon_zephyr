@@ -127,7 +127,13 @@ ota_verdict_t ota_upload_verdict(bool received_ok, const ota_request_t *rq,
 #define OTA_STATE_PENDING  1
 #define OTA_MAX_BOOT_ATTEMPTS 3
 
+/* Layout version stored as the first byte of both NVS records. Any blob of
+ * another size or version is discarded explicitly (no migration is needed so
+ * far: version 1 is the first layout that ever shipped). */
+#define OTA_REC_VERSION 1
+
 typedef struct {
+    uint8_t  version;        /* OTA_REC_VERSION */
     uint8_t  state;          /* OTA_STATE_* */
     uint8_t  attempts;       /* pending boots seen so far */
     uint32_t target_offset;  /* flash offset of the slot written by the OTA */
@@ -140,6 +146,7 @@ typedef struct {
  * `sha`; anything else in the other slot (aborted or replayed uploads, which
  * keep a valid magic byte) is never booted. */
 typedef struct {
+    uint8_t  version;        /* OTA_REC_VERSION */
     uint32_t offset;
     uint32_t length;
     uint8_t  sha[OTA_SHA256_LEN];
@@ -188,6 +195,19 @@ typedef enum {
 ota_boot_action_t ota_boot_decide(const ota_boot_rec_t *in, uint32_t running_offset,
                                   bool count_boot, uint8_t max_attempts,
                                   ota_boot_rec_t *out);
+
+/* Parse an NVS blob into a record. Anything that is not exactly the current
+ * layout is rejected (and the caller drops it): wrong size (old or future
+ * layout, truncation), wrong version byte, or insane contents. */
+typedef enum {
+    OTA_REC_PARSE_OK = 0,
+    OTA_REC_PARSE_BAD_SIZE,
+    OTA_REC_PARSE_BAD_VERSION,
+    OTA_REC_PARSE_INSANE,
+} ota_rec_parse_t;
+
+ota_rec_parse_t ota_rec_parse(const void *blob, size_t n, ota_boot_rec_t *out);
+ota_rec_parse_t ota_lkg_parse(const void *blob, size_t n, ota_lkg_rec_t *out);
 
 /* False for a record that must not be trusted (unknown state byte, absurd
  * attempt count): fail closed instead of defaulting to VALID. */
@@ -247,3 +267,14 @@ typedef struct {
 
 /* True when a $STOP is due now (first call after reset, then every period). */
 bool ota_stop_due(ota_stop_timer_t *t, uint32_t now_ms, uint32_t period_ms);
+
+/* Self-heal after an unreadable boot record (OTA_REC_PARSE_* != OK): no
+ * rollback and no pending state; the running image just has to pass the normal
+ * validation soak, and only then is the record overwritten with VALID. */
+typedef enum {
+    OTA_HEAL_WAIT = 0,
+    OTA_HEAL_COMMIT_VALID,   /* soak passed: overwrite the record, clear the lockout */
+    OTA_HEAL_GIVE_UP,        /* soak never passed: leave the state bad */
+} ota_heal_action_t;
+
+ota_heal_action_t ota_heal_next(ota_validate_result_t validate);

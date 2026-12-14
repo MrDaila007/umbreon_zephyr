@@ -282,6 +282,7 @@ ota_boot_rec_t ota_boot_pending(uint32_t target_offset, uint32_t image_len,
 {
     ota_boot_rec_t r;
     memset(&r, 0, sizeof(r));
+    r.version = OTA_REC_VERSION;
     r.state = OTA_STATE_PENDING;
     r.target_offset = target_offset;
     r.image_len = image_len;
@@ -295,6 +296,7 @@ ota_boot_rec_t ota_boot_valid(void)
 {
     ota_boot_rec_t r;
     memset(&r, 0, sizeof(r));
+    r.version = OTA_REC_VERSION;
     r.state = OTA_STATE_VALID;
     return r;
 }
@@ -303,6 +305,7 @@ ota_lkg_rec_t ota_lkg_from_pending(const ota_boot_rec_t *pending)
 {
     ota_lkg_rec_t l;
     memset(&l, 0, sizeof(l));
+    l.version = OTA_REC_VERSION;
     l.offset = pending->target_offset;
     l.length = pending->image_len;
     memcpy(l.sha, pending->image_sha, OTA_SHA256_LEN);
@@ -348,6 +351,33 @@ ota_boot_action_t ota_boot_decide(const ota_boot_rec_t *in, uint32_t running_off
     }
     out->attempts = (uint8_t)(in->attempts + 1U);
     return OTA_BOOT_RUN_PENDING;
+}
+
+ota_rec_parse_t ota_rec_parse(const void *blob, size_t n, ota_boot_rec_t *out)
+{
+    if (blob == NULL || n != sizeof(*out)) return OTA_REC_PARSE_BAD_SIZE;
+    memcpy(out, blob, sizeof(*out));
+    if (out->version != OTA_REC_VERSION) return OTA_REC_PARSE_BAD_VERSION;
+    if (!ota_boot_rec_sane(out)) return OTA_REC_PARSE_INSANE;
+    return OTA_REC_PARSE_OK;
+}
+
+ota_rec_parse_t ota_lkg_parse(const void *blob, size_t n, ota_lkg_rec_t *out)
+{
+    if (blob == NULL || n != sizeof(*out)) return OTA_REC_PARSE_BAD_SIZE;
+    memcpy(out, blob, sizeof(*out));
+    if (out->version != OTA_REC_VERSION) return OTA_REC_PARSE_BAD_VERSION;
+    if (out->length == 0) return OTA_REC_PARSE_INSANE;
+    return OTA_REC_PARSE_OK;
+}
+
+ota_heal_action_t ota_heal_next(ota_validate_result_t validate)
+{
+    switch (validate) {
+    case OTA_VALIDATE_OK:      return OTA_HEAL_COMMIT_VALID;
+    case OTA_VALIDATE_TIMEOUT: return OTA_HEAL_GIVE_UP;
+    default:                   return OTA_HEAL_WAIT;
+    }
 }
 
 bool ota_boot_rec_sane(const ota_boot_rec_t *rec)

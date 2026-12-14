@@ -648,3 +648,62 @@ void test_aborted_upload_never_becomes_a_rollback_target(void)
     memset(&rq, 0, sizeof(rq));
     TEST_ASSERT_EQUAL_INT(OTA_VERDICT_IO_ERROR, ota_upload_verdict(false, &rq, partial));
 }
+
+/* ── Record versioning and self-heal ── */
+
+void test_rec_parse_accepts_only_the_current_layout(void)
+{
+    ota_boot_rec_t good = ota_boot_pending(SLOT1, 99, NULL), out;
+    good.attempts = 2;
+    TEST_ASSERT_EQUAL_INT(OTA_REC_PARSE_OK, ota_rec_parse(&good, sizeof(good), &out));
+    TEST_ASSERT_EQUAL_UINT32(SLOT1, out.target_offset);
+    TEST_ASSERT_EQUAL_UINT8(2, out.attempts);
+    /* old / future / truncated layouts: wrong size */
+    uint8_t big[sizeof(good) + 8];
+    memset(big, 0, sizeof(big));
+    memcpy(big, &good, sizeof(good));
+    TEST_ASSERT_EQUAL_INT(OTA_REC_PARSE_BAD_SIZE, ota_rec_parse(big, sizeof(good) + 8, &out));
+    TEST_ASSERT_EQUAL_INT(OTA_REC_PARSE_BAD_SIZE, ota_rec_parse(&good, sizeof(good) - 1, &out));
+    TEST_ASSERT_EQUAL_INT(OTA_REC_PARSE_BAD_SIZE, ota_rec_parse(&good, 0, &out));
+    TEST_ASSERT_EQUAL_INT(OTA_REC_PARSE_BAD_SIZE, ota_rec_parse(NULL, sizeof(good), &out));
+    /* same size, other version byte */
+    ota_boot_rec_t v2 = good;
+    v2.version = OTA_REC_VERSION + 1;
+    TEST_ASSERT_EQUAL_INT(OTA_REC_PARSE_BAD_VERSION, ota_rec_parse(&v2, sizeof(v2), &out));
+    /* right version, garbage contents */
+    ota_boot_rec_t bad = good;
+    bad.state = 0x55;
+    TEST_ASSERT_EQUAL_INT(OTA_REC_PARSE_INSANE, ota_rec_parse(&bad, sizeof(bad), &out));
+}
+
+void test_lkg_parse_drops_bad_records(void)
+{
+    uint8_t sha[32];
+    memset(sha, 3, 32);
+    ota_boot_rec_t p = ota_boot_pending(SLOT0, 1234, sha);
+    ota_lkg_rec_t l = ota_lkg_from_pending(&p), out;
+    TEST_ASSERT_EQUAL_INT(OTA_REC_PARSE_OK, ota_lkg_parse(&l, sizeof(l), &out));
+    TEST_ASSERT_EQUAL_UINT32(1234, out.length);
+    TEST_ASSERT_EQUAL_INT(OTA_REC_PARSE_BAD_SIZE, ota_lkg_parse(&l, sizeof(l) - 4, &out));
+    ota_lkg_rec_t v = l;
+    v.version = 9;
+    TEST_ASSERT_EQUAL_INT(OTA_REC_PARSE_BAD_VERSION, ota_lkg_parse(&v, sizeof(v), &out));
+    ota_lkg_rec_t z = l;
+    z.length = 0;
+    TEST_ASSERT_EQUAL_INT(OTA_REC_PARSE_INSANE, ota_lkg_parse(&z, sizeof(z), &out));
+    /* a dropped record never matches: rollback refused until ensure_lkg recomputes it */
+    TEST_ASSERT_FALSE(ota_lkg_matches(&z, false, SLOT0, sha));
+}
+
+void test_heal_requires_the_soak_to_pass(void)
+{
+    TEST_ASSERT_EQUAL_INT(OTA_HEAL_WAIT, ota_heal_next(OTA_VALIDATE_WAIT));
+    TEST_ASSERT_EQUAL_INT(OTA_HEAL_COMMIT_VALID, ota_heal_next(OTA_VALIDATE_OK));
+    TEST_ASSERT_EQUAL_INT(OTA_HEAL_GIVE_UP, ota_heal_next(OTA_VALIDATE_TIMEOUT));
+    /* end to end with the poll: no commit before the soak, commit after it */
+    ota_validate_state_t st = { 0 };
+    TEST_ASSERT_EQUAL_INT(OTA_HEAL_WAIT, ota_heal_next(ota_validate_poll(&st, true, true, 1000, 5000, 60000)));
+    TEST_ASSERT_EQUAL_INT(OTA_HEAL_WAIT, ota_heal_next(ota_validate_poll(&st, true, false, 3000, 5000, 60000)));
+    TEST_ASSERT_EQUAL_INT(OTA_HEAL_WAIT, ota_heal_next(ota_validate_poll(&st, true, true, 4000, 5000, 60000)));
+    TEST_ASSERT_EQUAL_INT(OTA_HEAL_COMMIT_VALID, ota_heal_next(ota_validate_poll(&st, true, true, 9000, 5000, 60000)));
+}
