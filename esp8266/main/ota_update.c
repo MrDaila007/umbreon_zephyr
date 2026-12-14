@@ -60,8 +60,19 @@ void ota_handle_nonce(int fd)
         send(fd, busy, sizeof(busy) - 1, 0);
         return;
     }
+    /* Hygiene: do not hand out raw RNG output. Mix three separate hardware RNG
+     * reads, the tick counter and the previous nonce through SHA-256 and keep
+     * 16 bytes. */
+    uint8_t mix[3 * OTA_NONCE_LEN + 4 + OTA_NONCE_LEN];
+    esp_fill_random(mix, 3 * OTA_NONCE_LEN);
+    uint32_t t = now_ms();
+    memcpy(mix + 3 * OTA_NONCE_LEN, &t, 4);
+    memcpy(mix + 3 * OTA_NONCE_LEN + 4, s_nonce.val, OTA_NONCE_LEN);
+    uint8_t digest[OTA_SHA256_LEN];
+    sha256_oneshot(mix, sizeof(mix), digest);
     uint8_t rnd[OTA_NONCE_LEN];
-    esp_fill_random(rnd, sizeof(rnd));
+    memcpy(rnd, digest, OTA_NONCE_LEN);
+    memset(mix, 0, sizeof(mix));
     ota_nonce_issue(&s_nonce, rnd, now_ms());
     char hex[2 * OTA_NONCE_LEN + 1];
     for (size_t i = 0; i < OTA_NONCE_LEN; i++) {
