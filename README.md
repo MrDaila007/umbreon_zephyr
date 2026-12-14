@@ -360,6 +360,7 @@ shown in yellow. Real overlaps are red and block CI.
 | `make test-host` | Host unit tests (gcc, no Zephyr) |
 | `make test-ztest` | Zephyr ztest (native_sim) |
 | `make clean` | Remove build artifacts |
+| `make esp-flash-rp` | Flash the ESP8266 through the RP2350 (backup path, two extra wires + bench build): [docs/esp-flash-via-rp.md](docs/esp-flash-via-rp.md) |
 | `make hil-deps` | Install Python deps for HIL bridge (`pyserial`) |
 | `make hil-real` | Run bridge: dashboard <-> UART (RP2350) |
 | `make hil-sim` | Run sim + bridge endpoint for dashboard |
