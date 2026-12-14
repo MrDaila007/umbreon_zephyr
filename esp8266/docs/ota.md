@@ -36,9 +36,15 @@ after one initial serial flash. Image: `build/umbreon_esp_web.bin` (about
     version in the signed data: whoever has `OTA_KEY` can sign and upload any
     older image. That needs the key, so it is a trust decision, not an attack
     by an AP member.
-  - An AP member can invalidate the outstanding nonce at any time by calling
-    `GET /ota/nonce` (only one nonce exists), so a legitimate upload can fail
-    with `403` and has to be retried. That is a nuisance, not a way to flash.
+  - An AP member can still invalidate the outstanding nonce by calling
+    `GET /ota/nonce` (only one nonce exists and a new one replaces it), so a
+    legitimate upload can fail with `403` and has to be retried. Issuing is
+    rate-limited globally to one nonce per second (`429`, `Retry-After: 1`), so a
+    flood cannot keep replacing it, and the replace semantics mean nobody can hold
+    the only nonce for its 30 s. The tool retries a `429`. A client that fetches
+    exactly once per second can still annoy; that is a nuisance, not a way to
+    flash. The nonce itself is SHA-256 over three RNG reads, the tick counter and
+    the previous nonce, truncated to 16 bytes.
   - The key is compiled into the firmware image, so a flash dump reveals it
     (physical access is out of scope). The key is never logged or sent.
   - No transport encryption: plain HTTP over the WPA2 link.
@@ -153,8 +159,9 @@ not lost to a TCP reset.
 
 Stack measurement: after an upload (success or failure) and after validation
 the bridge announces `# OTA: stack http min free N bytes` / `stack ota_val ...`
-on the WS and the UART (this SDK counts task stacks in bytes). Use them to
-decide whether `STACK_HTTP` (4096) can shrink or must grow.
+to WS clients only (never to the car's UART; this SDK counts task stacks in
+bytes). Use them to decide whether `STACK_HTTP` (4096) and `STACK_OTA_VALIDATE`
+(3072) can shrink or must grow.
 
 On the car side nothing changes: the ESP reboot looks like a bridge restart.
 
@@ -174,27 +181,42 @@ SDK 3.4 has no application rollback, so the bridge implements it
   switch and the reboot is therefore harmless, and a bad image can never end up
   marked `VALID`. If the switch fails, the record stays `PENDING` with the counter
   at the maximum and the image keeps running (no reboot loop).
-- Power-on, external-reset and brownout resets (`esp_reset_reason()`) are not
-  counted, so battery power cycles cannot roll a good image back. Software,
-  panic and watchdog resets count.
+- **Every boot of a pending image is counted at start**, whatever the reset
+  reason, so a bad image that browns out the rail still rolls back after 3 boots.
+  A power-type reset (power-on, reset pin, brownout; `ota_classify_reset`) is
+  then **refunded** by the validation task if that boot stays up 30 s
+  (`OTA_POWER_REFUND_MS`), validated or not. A fast crash loop never reaches 30 s
+  and is not refunded; a user switching the car off after minutes of uptime does
+  not burn attempts (a validated image is `VALID` anyway, so only an image that
+  stays unvalidated needs the refund).
 - The image becomes `VALID` when WiFi (STA connected with an IP, or the AP
   started; read live from `wifi_manager_is_up()`) **and** the HTTP server
   (listening socket bound, cleared if `listen` fails) have held continuously for
   10 s (`OTA_VALIDATE_SOAK_MS`); a drop restarts the soak. It does not wait for the
   car (it may be off). If that is not reached within 120 s of boot the chip
   reboots, which counts as a failed boot; the timeout only applies while not
-  ready, never in the middle of a soak. On validation `VALID` is stored first,
+  ready, never in the middle of a soak. Writing `VALID` is retried at most
+  `OTA_VALIDATE_STORE_RETRIES` (10) times, logging only the first failure and the
+  last; then the chip restarts so the boot is counted and rollback stays
+  possible. On validation `VALID` is stored first,
   then the lkg record (power loss in between leaves lkg describing the old slot,
   which is harmless: no rollback is pending, and the next upload re-describes
   the running image).
-- **Fail closed on NVS.** A record that is unreadable, of the wrong size or has
-  garbage fields (`ota_boot_rec_sane`) is never read as `VALID`. The bridge then
-  marks nothing valid, attempts no rollback, and `/ota`, `/ota/nonce` answer
-  `503` until the state is repaired. Likewise `nvs_flash_init` errors in
-  `ota_boot_init` (`NO_FREE_PAGES`, `NEW_VERSION_FOUND`, ...) are not "fixed" by
-  erasing NVS; they disable OTA for that boot. "No record yet" (never written) is
-  distinct and normal. Repair: erase the NVS partition over serial
-  (`esptool.py erase_region 0x9000 0x4000`, this also drops saved WiFi override
+- **Fail closed on NVS, with self-heal.** Both NVS records start with a layout
+  version byte (`OTA_REC_VERSION` = 1). A record of another size or version
+  (old/future layout, truncation) or with garbage contents is discarded
+  explicitly (`ota_rec_parse`); it is never read as `VALID`. The bridge then
+  attempts no rollback and marks nothing valid, and `/ota`, `/ota/nonce` answer
+  `503`, **until the running image passes the normal validation soak** (WiFi + HTTP
+  for 10 s): only then is the record overwritten with `VALID` and the lockout
+  cleared (`# OTA: state repaired`). If the soak never passes, OTA stays off for
+  that boot. A bad or other-layout lkg record is dropped the same way: it never
+  matches, rollback is refused and the next upload recomputes it. `nvs_flash_init`
+  errors in `ota_boot_init` (`NO_FREE_PAGES`, `NEW_VERSION_FOUND`, ...) cannot be
+  healed (nothing can be written): they are not "fixed" by erasing NVS and
+  disable OTA for that boot. "No record yet" (never written) is distinct and
+  normal. Manual repair if ever needed: erase the NVS partition over serial
+  (`esptool.py erase_region 0x9000 0x4000`, which also drops saved WiFi override
   settings) and reboot. (`wifi_manager_init` keeps its pre-existing
   erase-on-`NO_FREE_PAGES`, since WiFi needs NVS; it would wipe the OTA record,
   which only removes the rollback target.)
@@ -207,7 +229,9 @@ SDK 3.4 has no application rollback, so the bridge implements it
   the record. With no record or a different digest (aborted upload, replayed
   headers with another body, flash damage) the bridge does **not** roll back: it
   keeps running the pending image, caps the counter, logs the refusal and
-  prints `# OTA: rollback refused, previous slot not verified` on the UART.
+  prints the actual cause on the UART boot banner: `# OTA: rollback refused,
+  previous slot not verified` or `# OTA: rollback failed, boot switch error`.
+  If such an image never validates it restarts every 120 s, which is accepted.
   Staying on a pending image is deliberately preferred to booting unverified
   bytes (a brick). Recovery is then over serial.
 - A pending record for another slot (e.g. after a serial flash) is ignored.
