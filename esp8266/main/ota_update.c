@@ -156,9 +156,13 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
         goto done;
     }
 
-    /* From here on the flash is modified: stop the car and quiet the WS side */
-    g_stop_pending = true;
+    /* From here on the flash is modified. Order matters: g_ota_active first (the
+     * WS task then stops enqueueing, the UART task sends nothing but $STOP),
+     * then flush what was already queued, then the first $STOP; the UART task
+     * re-asserts it every OTA_STOP_REASSERT_MS for the whole upload. */
     g_ota_active = true;
+    xQueueReset(g_cmd_queue);
+    g_stop_pending = true;
     announce("# OTA: begin");
 
     esp_ota_handle_t handle;

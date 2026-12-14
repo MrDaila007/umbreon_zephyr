@@ -197,3 +197,14 @@ typedef struct {
 ota_validate_result_t ota_validate_poll(ota_validate_state_t *st, bool wifi_up,
                                         bool http_up, uint32_t now_ms,
                                         uint32_t soak_ms, uint32_t timeout_ms);
+
+/* ── $STOP re-assertion during an upload ────────────────────────────────────
+ * While an upload runs the UART task sends nothing but $STOP, immediately and
+ * then every `period_ms`. */
+typedef struct {
+    bool     armed;
+    uint32_t last_ms;
+} ota_stop_timer_t;
+
+/* True when a $STOP is due now (first call after reset, then every period). */
+bool ota_stop_due(ota_stop_timer_t *t, uint32_t now_ms, uint32_t period_ms);

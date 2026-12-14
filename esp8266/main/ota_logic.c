@@ -331,3 +331,13 @@ ota_validate_result_t ota_validate_poll(ota_validate_state_t *st, bool wifi_up,
     st->ready = false;
     return now_ms >= timeout_ms ? OTA_VALIDATE_TIMEOUT : OTA_VALIDATE_WAIT;
 }
+
+bool ota_stop_due(ota_stop_timer_t *t, uint32_t now_ms, uint32_t period_ms)
+{
+    if (!t->armed || (uint32_t)(now_ms - t->last_ms) >= period_ms) {
+        t->armed = true;
+        t->last_ms = now_ms;
+        return true;
+    }
+    return false;
+}

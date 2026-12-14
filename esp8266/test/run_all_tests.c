@@ -105,6 +105,7 @@ extern void test_boot_power_on_resets_are_not_counted(void);
 extern void test_rollback_switches_before_touching_the_record(void);
 extern void test_rollback_refused_or_failed_switch_keeps_pending_without_loop(void);
 extern void test_boot_rec_sane(void);
+extern void test_stop_timer_asserts_immediately_then_every_period(void);
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -220,5 +221,6 @@ int main(void)
     RUN_TEST(test_rollback_switches_before_touching_the_record);
     RUN_TEST(test_rollback_refused_or_failed_switch_keeps_pending_without_loop);
     RUN_TEST(test_boot_rec_sane);
+    RUN_TEST(test_stop_timer_asserts_immediately_then_every_period);
     return UNITY_END();
 }

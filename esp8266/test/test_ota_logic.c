@@ -468,3 +468,18 @@ void test_lkg_rollback_needs_matching_record(void)
     TEST_ASSERT_FALSE(ota_lkg_matches(&lkg, true, SLOT0, good));
 }
 
+
+void test_stop_timer_asserts_immediately_then_every_period(void)
+{
+    ota_stop_timer_t t = { 0 };
+    TEST_ASSERT_TRUE(ota_stop_due(&t, 5000, 1000));
+    TEST_ASSERT_FALSE(ota_stop_due(&t, 5050, 1000));
+    TEST_ASSERT_FALSE(ota_stop_due(&t, 5999, 1000));
+    TEST_ASSERT_TRUE(ota_stop_due(&t, 6000, 1000));
+    TEST_ASSERT_FALSE(ota_stop_due(&t, 6500, 1000));
+    TEST_ASSERT_TRUE(ota_stop_due(&t, 7000, 1000));
+    /* tick counter wrap */
+    ota_stop_timer_t w = { .armed = true, .last_ms = 0xFFFFFF00u };
+    TEST_ASSERT_FALSE(ota_stop_due(&w, 0xFFFFFF80u, 1000));
+    TEST_ASSERT_TRUE(ota_stop_due(&w, 0x000003F0u, 1000));
+}
