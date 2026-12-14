@@ -36,6 +36,7 @@ tests/test_tests_guard
 tests/test_fault_inject
 tests/test_fault_inject_off
 tests/test_line_rx
+tests/test_esp_ctl
 tests/test_wifi_cmd
 tests/test_wifi_cmd_off
 tests/test_settings_table
