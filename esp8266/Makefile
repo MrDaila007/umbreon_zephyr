@@ -11,7 +11,7 @@ export PATH := $(TOOLCHAIN):$(PATH)
 # ── Serial port ───────────────────────────────────────────────────────────────
 PORT ?= /dev/ttyUSB0
 
-.PHONY: test-web all flash monitor flash-monitor menuconfig size clean test test-clean
+.PHONY: ota test-tools test-web all flash monitor flash-monitor menuconfig size clean test test-clean
 
 all:
 	$(IDF_PY) build
@@ -34,13 +34,23 @@ size:
 clean:
 	$(IDF_PY) fullclean
 
+# ── WiFi OTA (see docs/ota.md) ───────────────────────────────────────────────
+# Key: env UMBREON_OTA_KEY or OTA_KEY_FILE=<file>. Never passed on a command line.
+OTA_HOST ?= 192.168.4.1
+OTA_IMAGE ?= build/$(PROJECT_NAME).bin
+ota:
+	python3 tools/esp_ota.py $(OTA_IMAGE) --host $(OTA_HOST) $(if $(OTA_KEY_FILE),--key-file $(OTA_KEY_FILE),)
+
 # ── Host-side unit tests (no hardware needed) ────────────────────────────────
-test: test-web
+test: test-web test-tools
 	@cmake -B test/build test && cmake --build test/build && test/build/run_tests
 
 # Web UI behaviour (JS embedded in main/web_ui.cpp) under node with a fake DOM
 test-web:
 	@node test/web_ui/test_web_ui.js
+
+test-tools:
+	@python3 -I test/test_esp_ota.py
 
 test-clean:
 	@rm -rf test/build
