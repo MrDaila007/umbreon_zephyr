@@ -47,7 +47,7 @@ bool ota_boot_rollback_refused(void);
  * been listening for OTA_VALIDATE_SOAK_MS; reboots after OTA_VALIDATE_TIMEOUT_MS. */
 void ota_validate_start(void);
 
-/* One-time measurement aid: announce (WS + UART) the minimum free stack ever
+/* One-time measurement aid: announce (WS only, never the car UART) the minimum free stack ever
  * seen by `task` (NULL = the calling task), in bytes (this port counts stack in
  * bytes). Called after an upload and after validation to size the stacks. */
 void ota_announce_stack(const char *name, void *task_handle);

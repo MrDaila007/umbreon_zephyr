@@ -5,7 +5,6 @@
 #include "http_server.h"
 #include "wifi_manager.h"
 #include "ws_server.h"
-#include "uart_driver.h"
 
 #include "esp_log.h"
 #include "esp_system.h"
@@ -309,9 +308,7 @@ void ota_announce_stack(const char *name, void *task_handle)
     int n = snprintf(line, sizeof(line), "# OTA: stack %s min free %u bytes", name,
                      (unsigned)uxTaskGetStackHighWaterMark((TaskHandle_t)task_handle));
     if (n > 0 && (size_t)n < sizeof(line)) {
-        ws_announce(line);
-        uart_send_str(line);
-        uart_send_str("\r\n");
+        ws_announce(line); /* WS only: never write measurement lines to the car's UART */
     }
 }
 
