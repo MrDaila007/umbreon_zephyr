@@ -153,6 +153,9 @@ flash writes can leave the line silent for several seconds (esptool allows
 - RP rebooted during a session (watchdog, power): the ESP stays in its ROM
   bootloader and the car has no WiFi. Send `$ESPRST` on the probe UART, or
   power-cycle the car.
+- Why the bench firmware does not reset the ESP at every boot: that would drop
+  the car's WiFi on every RP reboot (watchdog and `$FI` fault tests included)
+  and change bench behavior for a rare case; `$ESPRST` covers it explicitly.
 - ESP stuck or unresponsive: `$ESPRST` (needs the RST wire).
 - No reply to `$ESPFLASH`: not a bench build, wrong port, or probe UART not on
   GP16/GP17. A `NAK:busy` means stop the car first.
