@@ -324,8 +324,10 @@ ota_validate_result_t ota_validate_poll(ota_validate_state_t *st, bool wifi_up,
         if ((uint32_t)(now_ms - st->ready_since) >= soak_ms) {
             return OTA_VALIDATE_OK;
         }
-    } else {
-        st->ready = false;
+        /* soak in progress: the timeout does not apply, a restart at the
+         * deadline could otherwise land in the middle of a good soak */
+        return OTA_VALIDATE_WAIT;
     }
+    st->ready = false;
     return now_ms >= timeout_ms ? OTA_VALIDATE_TIMEOUT : OTA_VALIDATE_WAIT;
 }

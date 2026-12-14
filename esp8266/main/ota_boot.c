@@ -3,6 +3,7 @@
 #include "app_config.h"
 #include "shared_state.h"
 #include "http_server.h"
+#include "wifi_manager.h"
 
 #include "esp_log.h"
 #include "esp_system.h"
@@ -267,7 +268,7 @@ static void validate_task(void *arg)
     ota_validate_state_t st = { 0 };
     for (;;) {
         uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
-        ota_validate_result_t r = ota_validate_poll(&st, g_wifi_ready,
+        ota_validate_result_t r = ota_validate_poll(&st, wifi_manager_is_up(),
             http_server_is_listening(), now, OTA_VALIDATE_SOAK_MS, OTA_VALIDATE_TIMEOUT_MS);
         if (r == OTA_VALIDATE_OK) {
             ota_boot_rec_t ok = ota_boot_valid();

@@ -177,9 +177,11 @@ ota_boot_rec_t ota_boot_valid(void);
 
 /* ── Self-validation poll ───────────────────────────────────────────────────
  * Called periodically while the image is pending. The image is VALID once
- * WiFi is up AND the HTTP server listens continuously for soak_ms; TIMEOUT
- * (reboot, counts as a failed attempt) when that is not achieved within
- * timeout_ms of boot. The car is deliberately not required. */
+ * WiFi is up AND the HTTP server listens continuously for soak_ms (inputs are
+ * live, a drop restarts the soak); TIMEOUT (reboot, counts as a failed attempt)
+ * when it is not ready at timeout_ms after boot. The timeout is only evaluated
+ * while NOT ready, never in the middle of a soak. The car is deliberately not
+ * required. */
 
 typedef enum {
     OTA_VALIDATE_WAIT = 0,

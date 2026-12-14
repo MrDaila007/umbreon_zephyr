@@ -31,7 +31,6 @@ volatile bool        g_stop_pending    = false;
 volatile uint32_t    g_cmd_drops       = 0;
 volatile uint32_t    g_ws_frame_drops  = 0;
 volatile bool        g_ota_active      = false;
-volatile bool        g_wifi_ready      = false;
 
 /* ── Entry point ──────────────────────────────────────────────────────────── */
 
@@ -71,7 +70,6 @@ void app_main(void)
     /* 4. Initialise WiFi (blocks until connected or AP fallback) */
     uart_send_str("# Connecting to WiFi...\r\n");
     wifi_manager_init();
-    g_wifi_ready = true;
 
     /* 5. Print WiFi status over UART */
     static char status[WIFI_STATUS_MAX]; /* keep it off the main task stack */

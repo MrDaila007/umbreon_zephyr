@@ -69,7 +69,3 @@ extern volatile bool g_wifi_is_sta;
  * telemetry fan-out is paused and client commands other than $STOP are
  * dropped so the car cannot be driven while the image is written. */
 extern volatile bool g_ota_active;
-
-/* WiFi (STA or AP fallback) is up: set once by app_main after wifi_manager_init,
- * read by the OTA self-validation task. */
-extern volatile bool g_wifi_ready;

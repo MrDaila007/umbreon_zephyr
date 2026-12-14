@@ -134,7 +134,13 @@ static void http_server_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
-    listen(server_fd, 2); /* backlog 2: second browser tab queued */
+    if (listen(server_fd, 2) < 0) { /* backlog 2: second browser tab queued */
+        ESP_LOGE(TAG, "listen() failed: %d", errno);
+        s_listening = false;
+        close(server_fd);
+        vTaskDelete(NULL);
+        return;
+    }
     s_listening = true;
     ESP_LOGI(TAG, "Listening on port %d", HTTP_PORT);
 

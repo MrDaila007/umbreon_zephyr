@@ -333,10 +333,15 @@ void test_validate_times_out(void)
     ota_validate_state_t st = {0};
     TEST_ASSERT_EQUAL_INT(OTA_VALIDATE_WAIT, ota_validate_poll(&st, false, false, 59999, 5000, 60000));
     TEST_ASSERT_EQUAL_INT(OTA_VALIDATE_TIMEOUT, ota_validate_poll(&st, false, false, 60000, 5000, 60000));
-    /* conditions met but soak not finished when the deadline hits: still a timeout */
+    /* conditions met and soaking when the deadline hits: no timeout mid-soak */
     ota_validate_state_t st2 = {0};
     ota_validate_poll(&st2, true, true, 58000, 5000, 60000);
-    TEST_ASSERT_EQUAL_INT(OTA_VALIDATE_TIMEOUT, ota_validate_poll(&st2, true, true, 60000, 5000, 60000));
+    TEST_ASSERT_EQUAL_INT(OTA_VALIDATE_WAIT, ota_validate_poll(&st2, true, true, 60000, 5000, 60000));
+    TEST_ASSERT_EQUAL_INT(OTA_VALIDATE_OK, ota_validate_poll(&st2, true, true, 63000, 5000, 60000));
+    /* a drop after the deadline times out at once */
+    ota_validate_state_t st3 = {0};
+    ota_validate_poll(&st3, true, true, 58000, 5000, 60000);
+    TEST_ASSERT_EQUAL_INT(OTA_VALIDATE_TIMEOUT, ota_validate_poll(&st3, true, false, 61000, 5000, 60000));
 }
 
 /* ── Authentication ── */
