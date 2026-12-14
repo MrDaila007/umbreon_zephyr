@@ -4,6 +4,9 @@
 #include "app_config.h"
 #include "bridge_cmd.h"
 #include "bridge_version.h"
+#include "status_format.h"
+
+#include "esp_system.h"
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -17,6 +20,27 @@
 #include <errno.h>
 
 static const char *TAG = "ws";
+
+/* "<prefix><ESP label> heap=<free>/<min>" into out; the heap suffix is
+ * dropped if it does not fit. Returns the text length. */
+#define WS_HELLO_MAX 112
+
+static uint16_t format_with_heap(char *out, size_t cap, const char *prefix)
+{
+    int n = snprintf(out, cap, "%s%s", prefix, ESP_VERSION_LABEL);
+    if (n < 0 || (size_t)n >= cap) {
+        out[0] = '\0';
+        return 0;
+    }
+    char suffix[HEAP_SUFFIX_MAX];
+    int m = heap_suffix_format(suffix, sizeof(suffix), esp_get_free_heap_size(),
+                               esp_get_minimum_free_heap_size());
+    if (m > 0 && (size_t)(n + m) < cap) {
+        memcpy(out + n, suffix, (size_t)m + 1);
+        n += m;
+    }
+    return (uint16_t)n;
+}
 
 /* ── Client registry ──────────────────────────────────────────────────────── */
 
@@ -172,10 +196,10 @@ static void ws_server_task(void *arg)
                         fcntl(client_fd, F_SETFL, 0); /* blocking for handshake */
                         if (ws_do_handshake(client_fd) == 0) {
                             ws_add_client(client_fd);
-                            const char *welcome =
-                                "# Umbreon WiFi Bridge \xe2\x80\x94 connected, ESP="
-                                ESP_VERSION_LABEL;
-                            ws_send_text(client_fd, welcome, (uint16_t)strlen(welcome));
+                            char welcome[WS_HELLO_MAX];
+                            uint16_t wl = format_with_heap(welcome, sizeof(welcome),
+                                "# Umbreon WiFi Bridge \xe2\x80\x94 connected, ESP=");
+                            ws_send_text(client_fd, welcome, wl);
                             fcntl(client_fd, F_SETFL, O_NONBLOCK);
                         } else {
                             close(client_fd);
@@ -209,8 +233,9 @@ static void ws_server_task(void *arg)
                             g_stop_pending = true; /* bypasses the queue */
                         } else if (bridge_cmd_is_espver(frame_buf, frame_len)) {
                             /* bridge-local query: answer this client only */
-                            const char *ver = "#ESPVER:" ESP_VERSION_LABEL;
-                            ws_send_text(fd, ver, (uint16_t)strlen(ver));
+                            char ver[WS_HELLO_MAX];
+                            uint16_t vl = format_with_heap(ver, sizeof(ver), "#ESPVER:");
+                            ws_send_text(fd, ver, vl);
                         } else {
                             static cmd_t cmd; /* WS task only: keep it off the stack */
                             cmd.len = frame_len;

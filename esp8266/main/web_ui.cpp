@@ -543,8 +543,10 @@ el.title=t;
 function uESP(label){
 var el=Q('espV');label=(label||'').trim();if(!el||!label)return;
 el.classList.remove('hid');
+var hm=label.match(/ heap=(\d+)\/(\d+)$/),hp='';
+if(hm){label=label.slice(0,hm.index);hp=' | heap free '+hm[1]+' min '+hm[2]+' B';}
 el.textContent='ESP '+label.split(' ')[0];
-el.title='ESP bridge '+label;
+el.title='ESP bridge '+label+hp;
 }
 
 function pBoot(d){

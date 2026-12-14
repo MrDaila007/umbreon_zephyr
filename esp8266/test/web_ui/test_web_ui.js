@@ -268,6 +268,16 @@ test('header ESP version follows #ESPVER reply and is separate from the car FW',
   assert.ok(u.el('fwV').textContent.indexOf('2.0.27') >= 0, u.el('fwV').textContent);
 });
 
+test('ESP heap suffix is split from the version and shown in the tooltip', () => {
+  const u = load();
+  u.rx('# Umbreon WiFi Bridge \u2014 connected, ESP=1.1.0 (abc1234) dev heap=23456/19000');
+  assert.strictEqual(u.el('espV').textContent, 'ESP 1.1.0');
+  assert.ok(u.el('espV').title.includes('heap free 23456 min 19000'), u.el('espV').title);
+  assert.ok(!u.el('espV').title.includes('heap='), u.el('espV').title);
+  u.rx('#ESPVER:1.1.0 (abc1234) dev heap=20000/18000');
+  assert.ok(u.el('espV').title.includes('free 20000 min 18000'), u.el('espV').title);
+});
+
 test('ESP version line in the #WIFISTATUS block is shown and not sent to the car', () => {
   const u = load();
   u.rx('# ESP: 1.0.0 (abc1234) dev');

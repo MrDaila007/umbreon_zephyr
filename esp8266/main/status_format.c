@@ -27,3 +27,17 @@ int status_format(char *buf, size_t buflen, bool ap, const char *label,
     }
     return -1;
 }
+
+int heap_suffix_format(char *buf, size_t buflen, uint32_t free_heap, uint32_t min_heap)
+{
+    if (buflen == 0) {
+        return -1;
+    }
+    int n = snprintf(buf, buflen, " heap=%lu/%lu",
+                     (unsigned long)free_heap, (unsigned long)min_heap);
+    if (n < 0 || (size_t)n >= buflen) {
+        buf[0] = '\0';
+        return -1;
+    }
+    return n;
+}

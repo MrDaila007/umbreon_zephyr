@@ -43,3 +43,27 @@ void test_status_truncation_keeps_essential_lines(void)
     TEST_ASSERT_EQUAL_INT(-1, n);
     TEST_ASSERT_EQUAL_STRING("# Mode: AP\r\n# Status: ready\r\n", buf);
 }
+
+void test_heap_suffix_format(void)
+{
+    char buf[HEAP_SUFFIX_MAX];
+    int n = heap_suffix_format(buf, sizeof(buf), 23456u, 19000u);
+    TEST_ASSERT_EQUAL_INT(17, n);
+    TEST_ASSERT_EQUAL_STRING(" heap=23456/19000", buf);
+}
+
+void test_heap_suffix_worst_case_fits(void)
+{
+    char buf[HEAP_SUFFIX_MAX];
+    int n = heap_suffix_format(buf, sizeof(buf), 4294967295u, 4294967295u);
+    TEST_ASSERT_EQUAL_INT((int)strlen(buf), n);
+    TEST_ASSERT_EQUAL_INT((int)sizeof(buf) - 1, n);
+}
+
+void test_heap_suffix_too_small_buffer(void)
+{
+    char buf[8] = "xxxxxxx";
+    TEST_ASSERT_EQUAL_INT(-1, heap_suffix_format(buf, sizeof(buf), 1u, 1u));
+    TEST_ASSERT_EQUAL_STRING("", buf);
+    TEST_ASSERT_EQUAL_INT(-1, heap_suffix_format(buf, 0, 1u, 1u));
+}
