@@ -188,11 +188,16 @@ static int count_uart_backends(void)
 }
 #endif
 
-/* Checked before anything is changed, so a refusal leaves the car untouched. */
+/* Checked before anything is changed, so a refusal leaves the car untouched.
+ * Also verifies afterwards-restorable state: 1..BRIDGE_MAX_LOG_BACKENDS backends. */
 static bool console_mute_supported(void)
 {
 #ifdef BRIDGE_MUTE_LOG
-	return count_uart_backends() <= BRIDGE_MAX_LOG_BACKENDS;
+	/* CONFIG_LOG_BACKEND_UART is on, so zero active UART backends means the
+	 * name lookup failed: the log would not be muted, refuse. */
+	int n = count_uart_backends();
+
+	return n >= 1 && n <= BRIDGE_MAX_LOG_BACKENDS;
 #else
 	return true;
 #endif
