@@ -73,11 +73,23 @@ static void to_hex(const uint8_t *in, char *out)
 void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
                        size_t prefix_len)
 {
-    if (!ota_key_usable(ota_key())) { /* fail closed (also checked by the HTTP layer) */
+    /* Gate FIRST, before any state change (stop flag, partition lookup,
+     * esp_ota_begin which erases flash): key present, HMAC over the X-SHA256
+     * value valid, running image validated (it is the only known-good slot and
+     * must never be overwritten while pending), no other upload running. */
+    switch (ota_upload_gate(sha256_oneshot, ota_key(), rq, ota_boot_is_pending(), s_busy)) {
+    case OTA_GATE_OK:
+        break;
+    case OTA_GATE_DISABLED:
         respond(fd, 403, "Forbidden", "OTA disabled: no OTA_KEY configured");
         return;
-    }
-    if (s_busy) {
+    case OTA_GATE_BAD_AUTH:
+        respond(fd, 403, "Forbidden", "authentication failed");
+        return;
+    case OTA_GATE_PENDING:
+        respond(fd, 409, "Conflict", "running image not validated yet");
+        return;
+    default:
         respond(fd, 409, "Conflict", "another update is in progress");
         return;
     }
@@ -177,23 +189,17 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
     mbedtls_sha256_free(&w->sha);
     free(w);
 
-    int code = 400;
+    /* The pre-auth HMAC authenticated rq->sha; binding the received bytes to
+     * it is this constant-time digest comparison (replayed headers with a
+     * different body fail here). */
     if (why == NULL && !ota_sha_equal(digest, rq->sha)) {
         why = "sha256 mismatch";
-        code = 422;
-    }
-    /* Authenticate BEFORE esp_ota_end / set_boot_partition: HMAC over the
-     * digest actually computed from the received bytes, constant-time compare */
-    if (why == NULL && !ota_auth_ok(sha256_oneshot, ota_key(), digest, rq->auth)) {
-        why = "authentication failed";
-        code = 403;
     }
     /* On any failure esp_ota_end is called only to free the OTA handle (SDK
-     * 3.4 has no esp_ota_abort); it never changes the boot partition. On
-     * success it verifies the image (header, checksum, entry point). */
+     * 3.4 has no esp_ota_abort); it never changes the boot partition. */
     if (why != NULL) {
         esp_ota_end(handle);
-        fail(fd, code, why[0] == 'a' ? "Forbidden" : "Rejected", why);
+        fail(fd, 422, "Rejected", why);
         goto done;
     }
     err = esp_ota_end(handle);
