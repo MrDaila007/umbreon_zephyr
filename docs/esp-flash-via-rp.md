@@ -163,6 +163,14 @@ flash writes can leave the line silent for several seconds (esptool allows
 
 ## Limitations
 
+- **Image size:** the car ends a session after 5 min (`ESP_SESSION_CAP_MS`) and
+  the link is 115200 baud (~11.5 KB/s), so at most ~3.4 MB cross the bridge;
+  the tool refuses a larger total image size (limit ~3.1 MB with a 10 %
+  margin) unless `--force`. esptool compression must stay on: with the stub it
+  is the default (`-z`; the ESP8266 RTOS SDK esptool.py compresses unless
+  `--no-stub`/`-u` is given), so do not pass `--no-compress`/`-u`/`--no-stub`;
+  an uncompressed 4 MB image would be cut off mid-write.
+
 - Needs the bench firmware and the two wires; never available in race builds.
 - 115200 baud only: the bridge never changes the baud rate, so esptool (stub
   loader included) runs at 115200 (about 1 minute for a ~500 kB image).

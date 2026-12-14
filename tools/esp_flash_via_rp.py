@@ -17,6 +17,12 @@ Flow:
   3. reopen the port and wait for $ESPFLASH:DONE (the car resets the ESP, so it
      boots the new firmware, and restores normal operation).
 
+Size limit: the car ends a session after 5 min and the link is 115200 baud
+(~11.5 KB/s), so the image files must total at most ~3.1 MB (--force overrides).
+esptool compression (-z) must stay on: it is the default with the stub
+(esptool.py of the ESP8266 RTOS SDK: compress unless --no-stub/-u is given);
+do not pass --no-compress/-u/--no-stub.
+
 Usage:
   esp_flash_via_rp.py [--port /dev/ttyACM0] --flash-args esp8266/build/flash_args
   esp_flash_via_rp.py -- 0x0 boot.bin 0x10000 app.bin     # explicit esptool args
@@ -40,6 +46,12 @@ except Exception:  # pragma: no cover
 
 DEFAULT_PORT = "/dev/ttyACM0"
 BAUD = 115200  # fixed: the bridge never changes baud, so neither may esptool
+# Session cap of the car (ESP_SESSION_CAP_MS = 5 min) vs. line speed: 115200
+# 8N1 is 11520 B/s, so at most ~3.46 MB cross the bridge in one session. Keep
+# 10 % for SLIP framing/escapes, erase pauses and the stub upload.
+SESSION_CAP_S = 300
+MAX_IMAGE_BYTES = int(BAUD / 10 * SESSION_CAP_S * 0.9)
+UNCOMPRESSED_FLAGS = ("-u", "--no-compress", "--no-stub")
 FORBIDDEN_PORTS = ("/dev/ttyUSB0",)  # owner's unrelated device
 READY = "$ESPFLASH:READY"
 DONE = "$ESPFLASH:DONE"
@@ -79,6 +91,48 @@ def build_esptool_args(port: str, flash_args: Sequence[str], flash_args_file: st
         args.append("@" + os.path.basename(flash_args_file))
     args.extend(flash_args)
     return args
+
+
+def image_files(tokens: Sequence[str]) -> list[str]:
+    """File names that follow a flash offset (0x...) in esptool write_flash args."""
+    files = []
+    for i, tok in enumerate(tokens[:-1]):
+        if tok.lower().startswith("0x"):
+            try:
+                int(tok, 16)
+            except ValueError:
+                continue
+            files.append(tokens[i + 1])
+    return files
+
+
+def total_image_bytes(tokens: Sequence[str], cwd: str | None, getsize=os.path.getsize) -> int:
+    """Sum of the image file sizes named in tokens (relative to cwd)."""
+    total = 0
+    for name in image_files(tokens):
+        path = name if os.path.isabs(name) or cwd is None else os.path.join(cwd, name)
+        try:
+            total += getsize(path)
+        except OSError as exc:
+            raise SystemExit(f"cannot stat image {path}: {exc}")
+    return total
+
+
+def read_flash_args_tokens(path: str) -> list[str]:
+    with open(path, encoding="utf-8") as fh:
+        return shlex.split(fh.read(), comments=True)
+
+
+def check_image_size(tokens: Sequence[str], cwd: str | None, force: bool,
+                     getsize=os.path.getsize) -> int:
+    """Refuse an image the car's 5 min session cap could cut off mid-write."""
+    total = total_image_bytes(tokens, cwd, getsize)
+    if total > MAX_IMAGE_BYTES and not force:
+        raise SystemExit(
+            f"refusing: images total {total} bytes, more than the ~{MAX_IMAGE_BYTES} bytes that fit "
+            f"in the car's {SESSION_CAP_S} s session at {BAUD} baud (use --force to override)"
+        )
+    return total
 
 
 def read_line(ser, deadline: float) -> str | None:
@@ -150,13 +204,16 @@ def open_port(port: str, retries: int = 20, factory=None):
     raise SystemExit(f"cannot open {port}: {last}")
 
 
-def main(argv: Sequence[str] | None = None, serial_factory=None, runner=None) -> int:
+def main(argv: Sequence[str] | None = None, serial_factory=None, runner=None,
+         getsize=os.path.getsize) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", default=DEFAULT_PORT, help="Debug Probe UART (default %(default)s)")
     ap.add_argument("--flash-args", metavar="FILE",
                     help="esptool @argfile (e.g. esp8266/build/flash_args); esptool runs in its directory")
     ap.add_argument("--esptool", help="esptool launcher command (default: esptool.py / esptool / python -m esptool)")
     ap.add_argument("--force-port", action="store_true", help="allow ports normally refused (/dev/ttyUSB0)")
+    ap.add_argument("--force", action="store_true",
+                    help=f"flash even if the images exceed the ~{MAX_IMAGE_BYTES} byte session limit")
     ap.add_argument("--ready-timeout", type=float, default=10.0)
     ap.add_argument("--done-timeout", type=float, default=60.0,
                     help="max wait for $ESPFLASH:DONE after esptool (car idle exit is 45 s; default %(default)s s)")
@@ -174,6 +231,13 @@ def main(argv: Sequence[str] | None = None, serial_factory=None, runner=None) ->
         if not os.path.isfile(ns.flash_args):
             raise SystemExit(f"flash args file not found: {ns.flash_args}")
         cwd = os.path.dirname(os.path.abspath(ns.flash_args))
+    tokens = list(ns.flash_extra)
+    if ns.flash_args:
+        tokens = read_flash_args_tokens(ns.flash_args) + tokens
+    if any(t in UNCOMPRESSED_FLAGS for t in tokens):
+        print("WARNING: uncompressed transfer requested; keep esptool compression on "
+              "(the default with the stub) so the image fits the session cap", file=sys.stderr)
+    check_image_size(tokens, cwd, ns.force, getsize)
     cmd = esptool_command(ns.esptool) + build_esptool_args(ns.port, ns.flash_extra, ns.flash_args)
 
     echo = lambda line: print(f"  car: {line}")

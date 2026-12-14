@@ -52,7 +52,8 @@ class MainTests(unittest.TestCase):
             calls.append((cmd, cwd))
             return esptool_rc
 
-        rc = m.main(args or self.ARGS, serial_factory=factory, runner=runner)
+        rc = m.main(args or self.ARGS, serial_factory=factory, runner=runner,
+                    getsize=lambda p: 1000)
         return rc, made, calls
 
     def test_forbidden_port_exits_before_serial(self):
@@ -114,6 +115,54 @@ class MainTests(unittest.TestCase):
         self.assertEqual(m.done_warnings(f), [])
         w = m.done_warnings({"reason": "cap", "drop": "2", "rst": "-1"})
         self.assertEqual(len(w), 3)
+
+
+class SizeLimitTests(unittest.TestCase):
+    """Sizes come from a fake getsize: no files are created or deleted."""
+
+    @staticmethod
+    def sizes(table):
+        return lambda path: table[path]
+
+    def test_image_files_pairs(self):
+        self.assertEqual(m.image_files(["--flash_mode", "dio", "0x0", "a.bin", "0x10000", "b.bin"]),
+                         ["a.bin", "b.bin"])
+
+    def test_small_image_ok(self):
+        self.assertEqual(m.check_image_size(["0x0", "a.bin"], None, False,
+                                            self.sizes({"a.bin": 500_000})), 500_000)
+
+    def test_sum_over_limit_refused(self):
+        half = m.MAX_IMAGE_BYTES // 2 + 1
+        with self.assertRaises(SystemExit) as cm:
+            m.check_image_size(["0x0", "a.bin", "0x100000", "b.bin"], None, False,
+                               self.sizes({"a.bin": half, "b.bin": half}))
+        self.assertIn("--force", str(cm.exception))
+
+    def test_force_allows(self):
+        big = m.MAX_IMAGE_BYTES + 1
+        self.assertEqual(m.check_image_size(["0x0", "a.bin"], None, True,
+                                            self.sizes({"a.bin": big})), big)
+
+    def test_main_refuses_before_opening_port(self):
+        with self.assertRaises(SystemExit):
+            m.main(["--port", "/dev/ttyACM9", "--", "0x0", "big.bin"],
+                   serial_factory=lambda p: self.fail("opened the port"),
+                   runner=lambda *a, **k: self.fail("ran esptool"),
+                   getsize=lambda p: 4 * 1024 * 1024)
+
+    def test_main_force_runs(self):
+        ports = [ScriptedSerial(b"$ESPFLASH:READY\n"),
+                 ScriptedSerial(b"$ESPFLASH:DONE,reason=idle,h2e=1,e2h=1,drop=0,rst=0\n")]
+        made = []
+        rc = m.main(["--port", "/dev/ttyACM9", "--force", "--ready-timeout", "0.3",
+                     "--done-timeout", "0.3", "--esptool", "x", "--", "0x0", "big.bin"],
+                    serial_factory=lambda p: made.append(1) or ports[len(made) - 1],
+                    runner=lambda cmd, cwd=None: 0, getsize=lambda p: 4 * 1024 * 1024)
+        self.assertEqual(rc, 0)
+
+    def test_limit_below_cap_throughput(self):
+        self.assertLess(m.MAX_IMAGE_BYTES, 115200 // 10 * 300)
 
 
 class Tests(unittest.TestCase):
