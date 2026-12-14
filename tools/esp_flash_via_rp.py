@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Flash the ESP8266 WiFi bridge THROUGH the car's RP2350 (bench build only).
+
+Needs the optional GP20 -> ESP RST and GP21 -> ESP D3 wires and a bench
+firmware (CONFIG_APP_ESP_FLASH_BRIDGE=y, `make build-bench`). See
+docs/esp-flash-via-rp.md.
+
+Flow:
+  1. open the Debug Probe UART (default /dev/ttyACM0, 115200), send $ESPFLASH,
+     wait for $ESPFLASH:READY (the car is now a raw UART0 <-> UART1 bridge and
+     the ESP sits in its ROM bootloader);
+  2. close the port and run esptool on the same port at 115200 with
+     --before no_reset --after no_reset (the RP resets the ESP afterwards);
+  3. reopen the port and wait for $ESPFLASH:DONE (the car resets the ESP, so it
+     boots the new firmware, and restores normal operation).
+
+Usage:
+  esp_flash_via_rp.py [--port /dev/ttyACM0] --flash-args esp8266/build/flash_args
+  esp_flash_via_rp.py -- 0x0 boot.bin 0x10000 app.bin     # explicit esptool args
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from typing import Callable, Sequence
+
+try:
+    import serial  # type: ignore
+except Exception:  # pragma: no cover
+    serial = None
+
+DEFAULT_PORT = "/dev/ttyACM0"
+BAUD = 115200  # fixed: the bridge never changes baud, so neither may esptool
+FORBIDDEN_PORTS = ("/dev/ttyUSB0",)  # owner's unrelated device
+READY = "$ESPFLASH:READY"
+DONE = "$ESPFLASH:DONE"
+NAK = "$ESPFLASH:NAK"
+
+
+def check_port(port: str, force: bool) -> None:
+    """Refuse ports that must not be touched unless explicitly forced."""
+    real = os.path.realpath(port)
+    if (port in FORBIDDEN_PORTS or real in FORBIDDEN_PORTS) and not force:
+        raise SystemExit(
+            f"refusing {port}: not the Debug Probe port (use --force-port to override)"
+        )
+
+
+def esptool_command(esptool: str | None) -> list[str]:
+    """esptool launcher: explicit --esptool, esptool.py/esptool on PATH, else -m esptool."""
+    if esptool:
+        return shlex.split(esptool)
+    for name in ("esptool.py", "esptool"):
+        path = shutil.which(name)
+        if path:
+            return [path]
+    return [sys.executable, "-m", "esptool"]
+
+
+def build_esptool_args(port: str, flash_args: Sequence[str], flash_args_file: str | None) -> list[str]:
+    """Arguments after the esptool launcher. Pure; no reset on either side."""
+    args = [
+        "--port", port,
+        "--baud", str(BAUD),
+        "--before", "no_reset",
+        "--after", "no_reset",
+        "write_flash",
+    ]
+    if flash_args_file:
+        args.append("@" + os.path.basename(flash_args_file))
+    args.extend(flash_args)
+    return args
+
+
+def read_line(ser, deadline: float) -> str | None:
+    """One text line from ser before the monotonic deadline, else None."""
+    buf = bytearray()
+    while time.monotonic() < deadline:
+        b = ser.read(1)
+        if not b:
+            continue
+        if b in (b"\n", b"\r"):
+            if buf:
+                return buf.decode("ascii", errors="replace").strip()
+            continue
+        buf.extend(b)
+    return None
+
+
+def wait_for(ser, prefixes: Sequence[str], timeout: float, echo: Callable[[str], None]) -> str | None:
+    """Return the first line starting with any prefix, or None on timeout."""
+    deadline = time.monotonic() + timeout
+    while True:
+        line = read_line(ser, deadline)
+        if line is None:
+            return None
+        if any(line.startswith(p) for p in prefixes):
+            return line
+        echo(line)
+
+
+def open_port(port: str, retries: int = 20):
+    last: Exception | None = None
+    for _ in range(retries):
+        try:
+            return serial.Serial(port, BAUD, timeout=0.1)
+        except Exception as exc:  # port may re-enumerate briefly
+            last = exc
+            time.sleep(0.25)
+    raise SystemExit(f"cannot open {port}: {last}")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port", default=DEFAULT_PORT, help="Debug Probe UART (default %(default)s)")
+    ap.add_argument("--flash-args", metavar="FILE",
+                    help="esptool @argfile (e.g. esp8266/build/flash_args); esptool runs in its directory")
+    ap.add_argument("--esptool", help="esptool launcher command (default: esptool.py / esptool / python -m esptool)")
+    ap.add_argument("--force-port", action="store_true", help="allow ports normally refused (/dev/ttyUSB0)")
+    ap.add_argument("--ready-timeout", type=float, default=10.0)
+    ap.add_argument("--done-timeout", type=float, default=330.0,
+                    help="max wait for $ESPFLASH:DONE after esptool (idle exit is 8 s, cap 5 min)")
+    ap.add_argument("flash_extra", nargs="*", help="after --: raw esptool write_flash arguments")
+    ns = ap.parse_args(argv)
+
+    if not ns.flash_args and not ns.flash_extra:
+        ap.error("give --flash-args FILE or, after --, the esptool offset/file pairs")
+    if serial is None:
+        raise SystemExit("pyserial missing: pip install pyserial")
+    check_port(ns.port, ns.force_port)
+
+    cwd = None
+    if ns.flash_args:
+        if not os.path.isfile(ns.flash_args):
+            raise SystemExit(f"flash args file not found: {ns.flash_args}")
+        cwd = os.path.dirname(os.path.abspath(ns.flash_args))
+    cmd = esptool_command(ns.esptool) + build_esptool_args(ns.port, ns.flash_extra, ns.flash_args)
+
+    echo = lambda line: print(f"  car: {line}")
+    ser = open_port(ns.port)
+    ser.reset_input_buffer()
+    ser.write(b"\n$ESPFLASH\n")
+    reply = wait_for(ser, (READY, NAK), ns.ready_timeout, echo)
+    ser.close()
+    if reply is None:
+        print("no reply to $ESPFLASH: needs a bench build with CONFIG_APP_ESP_FLASH_BRIDGE=y "
+              "and the probe UART on UART0", file=sys.stderr)
+        return 2
+    if reply.startswith(NAK):
+        print(f"car refused: {reply} (stop the car / check GP20,GP21 wiring)", file=sys.stderr)
+        return 2
+    print("car: bridge READY, running:", " ".join(shlex.quote(c) for c in cmd), flush=True)
+
+    rc = subprocess.call(cmd, cwd=cwd)
+
+    # The car leaves the bridge after 8 s of silence even if esptool failed.
+    ser = open_port(ns.port)
+    done = wait_for(ser, (DONE,), ns.done_timeout, echo)
+    ser.close()
+    print(f"car: {done}" if done else "car: no $ESPFLASH:DONE seen (power-cycle, then $ESPRST)")
+    if rc != 0:
+        print(f"esptool failed (exit {rc})", file=sys.stderr)
+        return rc
+    return 0 if done else 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())
