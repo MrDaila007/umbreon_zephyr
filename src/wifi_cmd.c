@@ -189,17 +189,30 @@ static bool request_test(const char *name)
 /* ─── Async TX helpers ────────────────────────────────────────────────────── */
 
 #if IS_ENABLED(CONFIG_APP_WIFI_DEBUG_UART_MIRROR) || defined(CONFIG_APP_ESP_FLASH_BRIDGE)
-static void debug_uart_send(const char *str)
+/* True while the flash bridge owns UART0: the telemetry mirror must stay off.
+ * Read and written under debug_uart_tx_mutex, so a mirror write that already
+ * passed the check completes before wifi_cmd_uart1_suspend() returns, and none
+ * starts after it. */
+static bool console_muted;
+
+static void debug_uart_write(const char *str, bool force)
 {
 	if (!debug_uart_dev) {
 		return;
 	}
 
 	k_mutex_lock(&debug_uart_tx_mutex, K_FOREVER);
-	for (const char *p = str; *p; p++) {
-		uart_poll_out(debug_uart_dev, (unsigned char)*p);
+	if (force || !console_muted) {
+		for (const char *p = str; *p; p++) {
+			uart_poll_out(debug_uart_dev, (unsigned char)*p);
+		}
 	}
 	k_mutex_unlock(&debug_uart_tx_mutex);
+}
+
+static void __maybe_unused debug_uart_send(const char *str)
+{
+	debug_uart_write(str, false);
 }
 #endif
 
@@ -254,6 +267,9 @@ void wifi_cmd_uart1_suspend(void)
 	if (!uart_dev) {
 		return;
 	}
+	k_mutex_lock(&debug_uart_tx_mutex, K_FOREVER);
+	console_muted = true; /* waits for any in-flight mirror write */
+	k_mutex_unlock(&debug_uart_tx_mutex);
 	k_mutex_lock(&tx_mutex, K_FOREVER);
 	uart1_suspended = true;
 	uart_irq_tx_disable(uart_dev);
@@ -275,11 +291,14 @@ void wifi_cmd_uart1_resume(void)
 	uart_irq_rx_enable(uart_dev);
 	uart1_suspended = false;
 	k_mutex_unlock(&tx_mutex);
+	k_mutex_lock(&debug_uart_tx_mutex, K_FOREVER);
+	console_muted = false;
+	k_mutex_unlock(&debug_uart_tx_mutex);
 }
 
 void wifi_cmd_console_send(const char *str)
 {
-	debug_uart_send(str);
+	debug_uart_write(str, true);
 }
 #endif
 
