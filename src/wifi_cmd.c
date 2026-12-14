@@ -126,7 +126,7 @@ static void uart_isr(const struct device *dev, void *user_data);
 /* One line_rx result from a command UART. Lines that overflowed or were cut
  * by an RX overrun are never dispatched; the sender gets one $NAK:overflow.
  * NUL-corrupted lines are dropped silently like any other non-command line. */
-static void handle_rx_result(const struct line_rx *rx, enum line_rx_result r, bool esp)
+static void handle_rx_result(struct line_rx *rx, enum line_rx_result r, bool esp)
 {
 	if (r == LINE_RX_OVERFLOW) {
 		wifi_cmd_send("$NAK:overflow\n");
@@ -136,6 +136,8 @@ static void handle_rx_result(const struct line_rx *rx, enum line_rx_result r, bo
 			/* UART0 only (never WiFi): $ESPFLASH / $ESPRST. May block the
 			 * calling debug thread for the whole flash session. */
 			if (!esp && esp_flash_bridge_cmd(rx->buf)) {
+				/* Whatever the bridge left half-assembled is stale. */
+				line_rx_init(rx, rx->buf, rx->cap);
 				return;
 			}
 #endif

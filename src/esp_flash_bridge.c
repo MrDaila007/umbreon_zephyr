@@ -68,6 +68,8 @@ LOG_MODULE_REGISTER(esp_bridge, LOG_LEVEL_INF);
 #define BRIDGE_PUMP_MS 1 /* retry period while a TX FIFO is full */
 #define BRIDGE_LOG_FLUSH_MS 100
 #define BRIDGE_FLUSH_MAX_MS 200 /* bounded final ring flush */
+#define BRIDGE_HOST_QUIET_MS 200 /* UART0 silence before motion unlock */
+#define BRIDGE_DRAIN_MAX_MS 1000 /* bound for every end-of-session drain */
 
 static uint8_t h2e_store[BRIDGE_RING_SIZE];
 static uint8_t e2h_store[BRIDGE_RING_SIZE];
@@ -213,6 +215,24 @@ static void drain_rx_fifo(const struct device *dev)
 	}
 }
 
+/* Discard everything a UART receives until it has been silent for quiet_ms,
+ * but give up after max_ms (a babbling line must not hang the session end). */
+static void drain_until_quiet(const struct device *dev, uint32_t quiet_ms, uint32_t max_ms)
+{
+	uint32_t start = k_uptime_get_32();
+	uint32_t last = start;
+	uint32_t now = start;
+	unsigned char c;
+
+	while ((now - start) < max_ms && (now - last) < quiet_ms) {
+		while (uart_poll_in(dev, &c) == 0) {
+			last = k_uptime_get_32();
+		}
+		k_msleep(1);
+		now = k_uptime_get_32();
+	}
+}
+
 static void bridge_start_irq(void)
 {
 	bridge_ring_init(&ring_h2e, h2e_store, sizeof(h2e_store));
@@ -306,6 +326,9 @@ static void cmd_espflash(void)
 
 	run_session(&why, &h2e, &e2h, &drp);
 	bridge_stop_irq();
+	/* Host bytes still in flight (esptool's tail, CR/LF) must not reach the
+	 * command parser once motion commands are accepted again. */
+	drain_until_quiet(host_dev, BRIDGE_HOST_QUIET_MS, BRIDGE_DRAIN_MAX_MS);
 
 	int rc = esp_reset(); /* boot the freshly flashed firmware */
 	k_msleep(50);
