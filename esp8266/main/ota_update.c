@@ -81,11 +81,15 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
      * esp_ota_begin which erases flash): key present, HMAC over the X-SHA256
      * value valid, running image validated (it is the only known-good slot and
      * must never be overwritten while pending), no other upload running. */
-    switch (ota_upload_gate(sha256_oneshot, ota_key(), rq, ota_boot_is_pending(), s_busy)) {
+    switch (ota_upload_gate(sha256_oneshot, ota_key(), rq, ota_boot_state_ok(),
+                       ota_boot_is_pending(), s_busy)) {
     case OTA_GATE_OK:
         break;
     case OTA_GATE_DISABLED:
         respond(fd, 403, "Forbidden", "OTA disabled: no OTA_KEY configured");
+        return;
+    case OTA_GATE_STATE_BAD:
+        respond(fd, 503, "Service Unavailable", "OTA state unreadable, refusing updates");
         return;
     case OTA_GATE_BAD_AUTH:
         respond(fd, 403, "Forbidden", "authentication failed");

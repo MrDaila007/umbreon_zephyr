@@ -82,7 +82,6 @@ extern void test_ota_check_length(void);
 extern void test_ota_first_byte_and_sha_equal(void);
 extern void test_boot_valid_runs_normally(void);
 extern void test_boot_pending_counts_attempts_then_rolls_back(void);
-extern void test_boot_rollback_impossible_keeps_running_without_overflow(void);
 extern void test_boot_pending_for_other_slot_is_stale(void);
 extern void test_boot_unknown_state_is_valid(void);
 extern void test_boot_pending_constructor(void);
@@ -102,8 +101,10 @@ extern void test_gate_ok_and_order(void);
 extern void test_gate_rejects_garbage_auth_before_any_state_change(void);
 extern void test_replayed_headers_with_wrong_body_pass_gate_but_fail_digest(void);
 extern void test_lkg_rollback_needs_matching_record(void);
-extern void test_rollback_refused_keeps_pending_image_running(void);
-extern void test_aborted_upload_leaves_no_pending_record(void);
+extern void test_boot_power_on_resets_are_not_counted(void);
+extern void test_rollback_switches_before_touching_the_record(void);
+extern void test_rollback_refused_or_failed_switch_keeps_pending_without_loop(void);
+extern void test_boot_rec_sane(void);
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -196,7 +197,6 @@ int main(void)
     RUN_TEST(test_ota_first_byte_and_sha_equal);
     RUN_TEST(test_boot_valid_runs_normally);
     RUN_TEST(test_boot_pending_counts_attempts_then_rolls_back);
-    RUN_TEST(test_boot_rollback_impossible_keeps_running_without_overflow);
     RUN_TEST(test_boot_pending_for_other_slot_is_stale);
     RUN_TEST(test_boot_unknown_state_is_valid);
     RUN_TEST(test_boot_pending_constructor);
@@ -216,7 +216,9 @@ int main(void)
     RUN_TEST(test_gate_rejects_garbage_auth_before_any_state_change);
     RUN_TEST(test_replayed_headers_with_wrong_body_pass_gate_but_fail_digest);
     RUN_TEST(test_lkg_rollback_needs_matching_record);
-    RUN_TEST(test_rollback_refused_keeps_pending_image_running);
-    RUN_TEST(test_aborted_upload_leaves_no_pending_record);
+    RUN_TEST(test_boot_power_on_resets_are_not_counted);
+    RUN_TEST(test_rollback_switches_before_touching_the_record);
+    RUN_TEST(test_rollback_refused_or_failed_switch_keeps_pending_without_loop);
+    RUN_TEST(test_boot_rec_sane);
     return UNITY_END();
 }

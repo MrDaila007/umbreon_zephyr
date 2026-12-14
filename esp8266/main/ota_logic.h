@@ -119,33 +119,57 @@ bool ota_lkg_matches(const ota_lkg_rec_t *lkg, bool has_lkg, uint32_t slot_offse
  * Evaluated right after parsing, BEFORE any state change (stop flag, partition
  * lookup, esp_ota_begin which erases flash). The pre-auth HMAC covers the
  * X-SHA256 header value; the body is bound to it by the end-of-upload digest
- * comparison. Order: key, auth, pending, busy. */
+ * comparison. Order: key, state, auth, pending, busy. */
 typedef enum {
     OTA_GATE_OK = 0,
     OTA_GATE_DISABLED,   /* 403: no usable key */
+    OTA_GATE_STATE_BAD,  /* 503: OTA state in NVS unreadable (fail closed) */
     OTA_GATE_BAD_AUTH,   /* 403 */
     OTA_GATE_PENDING,    /* 409: running image not validated yet (only good slot) */
     OTA_GATE_BUSY,       /* 409: another upload running */
 } ota_gate_t;
 
 ota_gate_t ota_upload_gate(ota_sha256_fn sha, const char *key, const ota_request_t *rq,
-                           bool running_is_pending, bool busy);
+                           bool state_ok, bool running_is_pending, bool busy);
 
 typedef enum {
     OTA_BOOT_RUN = 0,          /* nothing pending: run normally */
     OTA_BOOT_RUN_PENDING,      /* pending image: run, validate, record changed */
-    OTA_BOOT_ROLLBACK,         /* give up: boot the previous slot */
+    OTA_BOOT_ROLLBACK,         /* attempts exhausted: try to boot the previous slot */
 } ota_boot_action_t;
 
 /* Decide what app_main does. `running_offset` is the flash offset of the
- * running slot, `prev_slot_ok` whether the other slot holds a bootable image
- * (rollback is impossible otherwise: the pending image keeps running and the
- * attempt counter stays at max so it cannot overflow). `out` is the record to
- * persist (always written, even for OTA_BOOT_RUN). Unknown state values and a
- * record for a different slot are treated as VALID. */
+ * running slot. `count_boot` is false for power-on/external/brownout resets
+ * (a battery power cycle is not a failed boot of the image); software, panic and
+ * watchdog resets count. `out` is the record to persist. For
+ * OTA_BOOT_ROLLBACK `out` equals `in`: the record is NOT changed before the
+ * boot slot is switched (see ota_rollback_plan). Unknown state values and a
+ * record for a different slot are treated as VALID (callers reject unreadable
+ * or insane records before this, see ota_boot_rec_sane). */
 ota_boot_action_t ota_boot_decide(const ota_boot_rec_t *in, uint32_t running_offset,
-                                  bool prev_slot_ok, uint8_t max_attempts,
+                                  bool count_boot, uint8_t max_attempts,
                                   ota_boot_rec_t *out);
+
+/* False for a record that must not be trusted (unknown state byte, absurd
+ * attempt count): fail closed instead of defaulting to VALID. */
+bool ota_boot_rec_sane(const ota_boot_rec_t *rec);
+
+/* What to do after OTA_BOOT_ROLLBACK. `prev_proven`: the other slot matches the
+ * last-known-good record; `switch_ok`: esp_ota_set_boot_partition(other)
+ * succeeded (only attempted when prev_proven). The record is never rewritten
+ * before the switch: after RESTART it still says PENDING for the slot we leave,
+ * which the next boot (running the other slot) treats as stale. When staying,
+ * the record keeps PENDING with attempts at the maximum (no loop, no
+ * overflow). */
+typedef enum {
+    OTA_ROLLBACK_RESTART = 0,       /* boot slot switched: reboot now */
+    OTA_ROLLBACK_REFUSED_STAY,      /* previous slot not proven good: keep running */
+    OTA_ROLLBACK_SWITCH_FAILED_STAY /* switch failed: keep running */
+} ota_rollback_result_t;
+
+ota_rollback_result_t ota_rollback_plan(const ota_boot_rec_t *in, bool prev_proven,
+                                        bool switch_ok, uint8_t max_attempts,
+                                        ota_boot_rec_t *out);
 
 ota_boot_rec_t ota_boot_pending(uint32_t target_offset, uint32_t image_len,
                                 const uint8_t *image_sha /* may be NULL */);

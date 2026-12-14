@@ -208,21 +208,71 @@ void test_boot_pending_counts_attempts_then_rolls_back(void)
         TEST_ASSERT_EQUAL_UINT32(SLOT1, out.target_offset);
         rec = out;
     }
-    /* fourth pending boot: attempts exhausted */
+    /* fourth pending boot: attempts exhausted; the record is NOT touched here */
     TEST_ASSERT_EQUAL_INT(OTA_BOOT_ROLLBACK, ota_boot_decide(&rec, SLOT1, true, 3, &out));
-    TEST_ASSERT_EQUAL_UINT8(OTA_STATE_VALID, out.state);
-    TEST_ASSERT_EQUAL_UINT8(0, out.attempts);
+    TEST_ASSERT_EQUAL_UINT8(OTA_STATE_PENDING, out.state);
+    TEST_ASSERT_EQUAL_UINT8(3, out.attempts);
+    TEST_ASSERT_EQUAL_UINT32(SLOT1, out.target_offset);
 }
 
-void test_boot_rollback_impossible_keeps_running_without_overflow(void)
+void test_boot_power_on_resets_are_not_counted(void)
 {
     ota_boot_rec_t rec = ota_boot_pending(SLOT1, 0, NULL), out;
     rec.attempts = 3;
-    for (int i = 0; i < 300; i++) {
+    /* three battery power cycles must never roll a good image back */
+    for (int i = 0; i < 10; i++) {
         TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN_PENDING, ota_boot_decide(&rec, SLOT1, false, 3, &out));
         TEST_ASSERT_EQUAL_UINT8(3, out.attempts);
-        rec = out;
+        TEST_ASSERT_EQUAL_UINT8(OTA_STATE_PENDING, out.state);
     }
+    rec.attempts = 1;
+    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN_PENDING, ota_boot_decide(&rec, SLOT1, false, 3, &out));
+    TEST_ASSERT_EQUAL_UINT8(1, out.attempts);
+}
+
+void test_rollback_switches_before_touching_the_record(void)
+{
+    ota_boot_rec_t rec = ota_boot_pending(SLOT1, 77, NULL), out, after;
+    rec.attempts = 3;
+    TEST_ASSERT_EQUAL_INT(OTA_ROLLBACK_RESTART, ota_rollback_plan(&rec, true, true, 3, &out));
+    /* record untouched: still PENDING for the slot being left */
+    TEST_ASSERT_EQUAL_UINT8(OTA_STATE_PENDING, out.state);
+    TEST_ASSERT_EQUAL_UINT32(SLOT1, out.target_offset);
+    TEST_ASSERT_EQUAL_UINT8(3, out.attempts);
+    /* next boot runs the other slot: the stale PENDING record means VALID */
+    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN, ota_boot_decide(&out, SLOT0, true, 3, &after));
+    TEST_ASSERT_EQUAL_UINT8(OTA_STATE_VALID, after.state);
+}
+
+void test_rollback_refused_or_failed_switch_keeps_pending_without_loop(void)
+{
+    ota_boot_rec_t rec = ota_boot_pending(SLOT1, 77, NULL), out;
+    rec.attempts = 3;
+    TEST_ASSERT_EQUAL_INT(OTA_ROLLBACK_REFUSED_STAY, ota_rollback_plan(&rec, false, false, 3, &out));
+    TEST_ASSERT_EQUAL_UINT8(OTA_STATE_PENDING, out.state);
+    TEST_ASSERT_EQUAL_UINT8(3, out.attempts);
+    TEST_ASSERT_EQUAL_INT(OTA_ROLLBACK_SWITCH_FAILED_STAY, ota_rollback_plan(&rec, true, false, 3, &out));
+    TEST_ASSERT_EQUAL_UINT8(OTA_STATE_PENDING, out.state);
+    TEST_ASSERT_EQUAL_UINT8(3, out.attempts);
+    /* over-large counters are capped, never wrapped */
+    rec.attempts = 200;
+    TEST_ASSERT_EQUAL_INT(OTA_ROLLBACK_REFUSED_STAY, ota_rollback_plan(&rec, false, false, 3, &out));
+    TEST_ASSERT_EQUAL_UINT8(3, out.attempts);
+    /* and the next (counted) boot asks for a rollback again, never RUN/VALID */
+    TEST_ASSERT_EQUAL_INT(OTA_BOOT_ROLLBACK, ota_boot_decide(&out, SLOT1, true, 3, &rec));
+}
+
+void test_boot_rec_sane(void)
+{
+    ota_boot_rec_t r = ota_boot_valid();
+    TEST_ASSERT_TRUE(ota_boot_rec_sane(&r));
+    r = ota_boot_pending(SLOT1, 0, NULL);
+    TEST_ASSERT_TRUE(ota_boot_rec_sane(&r));
+    r.state = 0x7F;
+    TEST_ASSERT_FALSE(ota_boot_rec_sane(&r));
+    r = ota_boot_pending(SLOT1, 0, NULL);
+    r.attempts = 251;
+    TEST_ASSERT_FALSE(ota_boot_rec_sane(&r));
 }
 
 void test_boot_pending_for_other_slot_is_stale(void)
@@ -362,11 +412,11 @@ void test_gate_ok_and_order(void)
 {
     ota_request_t rq;
     make_req(&rq, "k1", (const uint8_t *)"image", 5);
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_OK, ota_upload_gate(sha256_ref, "k1", &rq, false, false));
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_DISABLED, ota_upload_gate(sha256_ref, OTA_KEY_PLACEHOLDER, &rq, true, true));
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, ota_upload_gate(sha256_ref, "other", &rq, true, true));
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_PENDING, ota_upload_gate(sha256_ref, "k1", &rq, true, true));
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_BUSY, ota_upload_gate(sha256_ref, "k1", &rq, false, true));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_OK, ota_upload_gate(sha256_ref, "k1", &rq, true, false, false));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_DISABLED, ota_upload_gate(sha256_ref, OTA_KEY_PLACEHOLDER, &rq, true, true, true));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, ota_upload_gate(sha256_ref, "other", &rq, true, true, true));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_PENDING, ota_upload_gate(sha256_ref, "k1", &rq, true, true, true));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BUSY, ota_upload_gate(sha256_ref, "k1", &rq, true, false, true));
 }
 
 void test_gate_rejects_garbage_auth_before_any_state_change(void)
@@ -374,9 +424,9 @@ void test_gate_rejects_garbage_auth_before_any_state_change(void)
     ota_request_t rq;
     make_req(&rq, "k1", (const uint8_t *)"image", 5);
     rq.auth[0] ^= 0x80;
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, ota_upload_gate(sha256_ref, "k1", &rq, false, false));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, ota_upload_gate(sha256_ref, "k1", &rq, true, false, false));
     memset(rq.auth, 0, 32);
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, ota_upload_gate(sha256_ref, "k1", &rq, false, false));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_BAD_AUTH, ota_upload_gate(sha256_ref, "k1", &rq, true, false, false));
 }
 
 void test_replayed_headers_with_wrong_body_pass_gate_but_fail_digest(void)
@@ -385,7 +435,7 @@ void test_replayed_headers_with_wrong_body_pass_gate_but_fail_digest(void)
      * genuine) but the digest of the body they actually send does not match */
     ota_request_t rq;
     make_req(&rq, "k1", (const uint8_t *)"genuine image", 13);
-    TEST_ASSERT_EQUAL_INT(OTA_GATE_OK, ota_upload_gate(sha256_ref, "k1", &rq, false, false));
+    TEST_ASSERT_EQUAL_INT(OTA_GATE_OK, ota_upload_gate(sha256_ref, "k1", &rq, true, false, false));
     uint8_t evil[32];
     sha256_ref((const uint8_t *)"\xE9 evil image", 13, evil);
     TEST_ASSERT_FALSE(ota_sha_equal(evil, rq.sha));
@@ -413,21 +463,3 @@ void test_lkg_rollback_needs_matching_record(void)
     TEST_ASSERT_FALSE(ota_lkg_matches(&lkg, true, SLOT0, good));
 }
 
-void test_rollback_refused_keeps_pending_image_running(void)
-{
-    /* attempts exhausted but the other slot is not proven good: stay, never loop */
-    ota_boot_rec_t rec = ota_boot_pending(SLOT1, 10, NULL), out;
-    rec.attempts = 3;
-    TEST_ASSERT_EQUAL_INT(OTA_BOOT_ROLLBACK, ota_boot_decide(&rec, SLOT1, true, 3, &out));
-    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN_PENDING, ota_boot_decide(&rec, SLOT1, false, 3, &out));
-    TEST_ASSERT_EQUAL_UINT8(3, out.attempts);
-    TEST_ASSERT_EQUAL_UINT8(OTA_STATE_PENDING, out.state);
-}
-
-void test_aborted_upload_leaves_no_pending_record(void)
-{
-    /* an aborted upload never stores PENDING: next boot is a plain VALID run */
-    ota_boot_rec_t rec = ota_boot_valid(), out;
-    TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN, ota_boot_decide(&rec, SLOT0, true, 3, &out));
-    TEST_ASSERT_EQUAL_UINT8(OTA_STATE_VALID, out.state);
-}

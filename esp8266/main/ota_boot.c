@@ -22,24 +22,40 @@ static const char *TAG = "ota_boot";
 #define NVS_NS  "ota"
 #define NVS_KEY "rec"
 
-static bool s_pending = false;
-static bool s_rollback_refused = false;
+/* Written by the app_main / validation / HTTP tasks, read by others. */
+static volatile bool s_pending = false;
+static volatile bool s_rollback_refused = false;
+static volatile bool s_state_bad = false;
 static ota_boot_rec_t s_pending_rec; /* valid while s_pending */
 
-static bool load_record(ota_boot_rec_t *rec)
+typedef enum { REC_NONE, REC_OK, REC_BAD } rec_load_t;
+
+/* REC_NONE: nothing stored yet (normal VALID state). REC_BAD: anything else
+ * that is not a sane record (NVS error, wrong size, garbage fields): the
+ * caller must NOT treat that as VALID. */
+static rec_load_t load_record(ota_boot_rec_t *rec)
 {
     *rec = ota_boot_valid();
     nvs_handle_t h;
-    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) {
-        return false; /* never written: normal VALID state */
+    esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &h);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return REC_NONE; /* namespace never created */
+    }
+    if (err != ESP_OK) {
+        return REC_BAD;
     }
     ota_boot_rec_t tmp;
     size_t n = sizeof(tmp);
-    if (nvs_get_blob(h, NVS_KEY, &tmp, &n) == ESP_OK && n == sizeof(tmp)) {
-        *rec = tmp;
-    }
+    err = nvs_get_blob(h, NVS_KEY, &tmp, &n);
     nvs_close(h);
-    return true;
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return REC_NONE;
+    }
+    if (err != ESP_OK || n != sizeof(tmp) || !ota_boot_rec_sane(&tmp)) {
+        return REC_BAD;
+    }
+    *rec = tmp;
+    return REC_OK;
 }
 
 static esp_err_t store_record(const ota_boot_rec_t *rec)
@@ -161,35 +177,60 @@ bool ota_boot_rollback_refused(void)
     return s_rollback_refused;
 }
 
+static bool reset_counts_as_boot(void)
+{
+    /* A power cycle (battery on/off, reset pin, brownout) is not a failed boot
+     * of the image; software, panic and watchdog resets are. */
+    esp_reset_reason_t r = esp_reset_reason();
+    return !(r == ESP_RST_POWERON || r == ESP_RST_EXT || r == ESP_RST_BROWNOUT);
+}
+
 void ota_boot_init(void)
 {
-    /* wifi_manager also calls nvs_flash_init(); a second call is a no-op */
+    /* wifi_manager also calls nvs_flash_init(); a second call is a no-op.
+     * Fail-closed choice: this module never erases NVS. Any error here (e.g.
+     * ESP_ERR_NVS_NO_FREE_PAGES, ESP_ERR_NVS_NEW_VERSION_FOUND) leaves the OTA
+     * state unknown: no rollback, nothing marked valid, uploads refused with
+     * 503. (wifi_manager_init keeps its own pre-existing erase-on-no-free-pages
+     * handling because WiFi needs NVS; that wipes the OTA record, which only
+     * costs the rollback target, never safety.) */
     esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        ret = nvs_flash_init();
-    }
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "nvs init failed: %d", ret);
+        s_state_bad = true;
+        ESP_LOGE(TAG, "nvs init failed (%d): OTA state unknown, OTA disabled", ret);
         return;
     }
 
     const esp_partition_t *running = esp_ota_get_running_partition();
     if (running == NULL) {
+        s_state_bad = true;
         return;
     }
     const esp_partition_t *other = esp_ota_get_next_update_partition(running);
 
     ota_boot_rec_t in, out;
-    load_record(&in);
-    ota_boot_action_t act = ota_boot_decide(&in, running->address, true,
+    if (load_record(&in) == REC_BAD) {
+        s_state_bad = true;
+        ESP_LOGE(TAG, "OTA record unreadable: no validation, no rollback, OTA disabled");
+        return;
+    }
+    ota_boot_action_t act = ota_boot_decide(&in, running->address, reset_counts_as_boot(),
                                             OTA_MAX_BOOT_ATTEMPTS, &out);
-    if (act == OTA_BOOT_ROLLBACK && !slot_proven_good(other)) {
-        /* Never boot a slot that is not proven to hold the last-known-good
-         * image: bricking is worse than running a pending image. */
-        act = ota_boot_decide(&in, running->address, false, OTA_MAX_BOOT_ATTEMPTS, &out);
+    if (act == OTA_BOOT_ROLLBACK) {
+        /* Switch the boot slot FIRST and leave the record alone: a reset
+         * between the two then still means PENDING-for-the-bad-slot, which the
+         * boot of the other slot reads as stale (VALID). Never boot a slot that
+         * is not proven to hold the last-known-good image. */
+        bool proven = other != NULL && slot_proven_good(other);
+        bool switched = proven && esp_ota_set_boot_partition(other) == ESP_OK;
+        if (ota_rollback_plan(&in, proven, switched, OTA_MAX_BOOT_ATTEMPTS, &out) ==
+            OTA_ROLLBACK_RESTART) {
+            esp_restart();
+        }
         s_rollback_refused = true;
-        ESP_LOGE(TAG, "rollback refused: previous slot not verified");
+        ESP_LOGE(TAG, "rollback not possible (%s): staying on the pending image",
+                 proven ? "switch failed" : "previous slot not verified");
+        act = OTA_BOOT_RUN_PENDING;
     }
 
     bool changed = in.state != out.state || in.attempts != out.attempts ||
@@ -197,19 +238,15 @@ void ota_boot_init(void)
     if (changed && store_record(&out) != ESP_OK) {
         ESP_LOGE(TAG, "cannot store OTA record");
     }
-
-    if (act == OTA_BOOT_ROLLBACK) {
-        /* the record is already VALID, so a failed switch cannot loop */
-        if (esp_ota_set_boot_partition(other) == ESP_OK) {
-            esp_restart();
-        }
-        ESP_LOGE(TAG, "rollback: cannot select previous slot");
-        return;
-    }
     s_pending = (act == OTA_BOOT_RUN_PENDING);
     if (s_pending) {
         s_pending_rec = out;
     }
+}
+
+bool ota_boot_state_ok(void)
+{
+    return !s_state_bad;
 }
 
 bool ota_boot_is_pending(void)
@@ -234,10 +271,19 @@ static void validate_task(void *arg)
             http_server_is_listening(), now, OTA_VALIDATE_SOAK_MS, OTA_VALIDATE_TIMEOUT_MS);
         if (r == OTA_VALIDATE_OK) {
             ota_boot_rec_t ok = ota_boot_valid();
-            ota_lkg_rec_t lkg = ota_lkg_from_pending(&s_pending_rec);
-            /* the validated image becomes the last-known-good record first */
-            if (store_lkg(&lkg) == ESP_OK && store_record(&ok) == ESP_OK) {
+            /* VALID first, then the lkg record. Power loss in between leaves
+             * lkg describing the previous slot, which is harmless: the record
+             * says VALID so no rollback is ever attempted, and the next upload's
+             * ota_boot_ensure_lkg() sees lkg.offset != running slot and
+             * re-describes the running image. The reverse order could leave
+             * PENDING + lkg for the running slot, i.e. a rollback to an
+             * unrecorded slot that would be refused. */
+            if (store_record(&ok) == ESP_OK) {
                 s_pending = false;
+                ota_lkg_rec_t lkg = ota_lkg_from_pending(&s_pending_rec);
+                if (store_lkg(&lkg) != ESP_OK) {
+                    ESP_LOGE(TAG, "cannot store lkg (regenerated at next upload)");
+                }
                 vTaskDelete(NULL);
                 return;
             }

@@ -263,9 +263,10 @@ bool ota_lkg_matches(const ota_lkg_rec_t *lkg, bool has_lkg, uint32_t slot_offse
 }
 
 ota_gate_t ota_upload_gate(ota_sha256_fn sha, const char *key, const ota_request_t *rq,
-                           bool running_is_pending, bool busy)
+                           bool state_ok, bool running_is_pending, bool busy)
 {
     if (!ota_key_usable(key)) return OTA_GATE_DISABLED;
+    if (!state_ok) return OTA_GATE_STATE_BAD;
     if (!ota_auth_ok(sha, key, rq->sha, rq->auth)) return OTA_GATE_BAD_AUTH;
     if (running_is_pending) return OTA_GATE_PENDING;
     if (busy) return OTA_GATE_BUSY;
@@ -273,7 +274,7 @@ ota_gate_t ota_upload_gate(ota_sha256_fn sha, const char *key, const ota_request
 }
 
 ota_boot_action_t ota_boot_decide(const ota_boot_rec_t *in, uint32_t running_offset,
-                                  bool prev_slot_ok, uint8_t max_attempts,
+                                  bool count_boot, uint8_t max_attempts,
                                   ota_boot_rec_t *out)
 {
     if (in->state != OTA_STATE_PENDING || in->target_offset != running_offset) {
@@ -281,16 +282,32 @@ ota_boot_action_t ota_boot_decide(const ota_boot_rec_t *in, uint32_t running_off
         return OTA_BOOT_RUN;
     }
     *out = *in;
+    if (!count_boot) {
+        return OTA_BOOT_RUN_PENDING; /* power cycle: not a failed boot */
+    }
     if (in->attempts >= max_attempts) {
-        if (prev_slot_ok) {
-            *out = ota_boot_valid();
-            return OTA_BOOT_ROLLBACK;
-        }
-        out->attempts = max_attempts;
-        return OTA_BOOT_RUN_PENDING;
+        return OTA_BOOT_ROLLBACK;
     }
     out->attempts = (uint8_t)(in->attempts + 1U);
     return OTA_BOOT_RUN_PENDING;
+}
+
+bool ota_boot_rec_sane(const ota_boot_rec_t *rec)
+{
+    return (rec->state == OTA_STATE_VALID || rec->state == OTA_STATE_PENDING) &&
+           rec->attempts <= 250;
+}
+
+ota_rollback_result_t ota_rollback_plan(const ota_boot_rec_t *in, bool prev_proven,
+                                        bool switch_ok, uint8_t max_attempts,
+                                        ota_boot_rec_t *out)
+{
+    *out = *in;
+    if (prev_proven && switch_ok) {
+        return OTA_ROLLBACK_RESTART;
+    }
+    out->attempts = max_attempts;
+    return prev_proven ? OTA_ROLLBACK_SWITCH_FAILED_STAY : OTA_ROLLBACK_REFUSED_STAY;
 }
 
 /* ── Self-validation ──────────────────────────────────────────────────────── */

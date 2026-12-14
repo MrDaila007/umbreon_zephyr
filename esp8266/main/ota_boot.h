@@ -11,6 +11,12 @@
  * partition back to the previous slot and reboots (does not return then). */
 void ota_boot_init(void);
 
+/* False when the persisted OTA state is unreadable (NVS init failed, record of
+ * the wrong size or with garbage fields). Fail closed: nothing is marked valid,
+ * no rollback is attempted and uploads are refused (503) until the state is
+ * repaired (see docs/ota.md). */
+bool ota_boot_state_ok(void);
+
 /* True when the running image is a freshly OTA-written one not yet validated. */
 bool ota_boot_is_pending(void);
 
