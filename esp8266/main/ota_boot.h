@@ -37,10 +37,12 @@ esp_err_t ota_boot_ensure_lkg(void);
  * stay out of reach. */
 void ota_boot_invalidate_slot(const esp_partition_t *slot);
 
-/* True when a rollback was due but refused because the previous slot could not
- * be proven good (no record, or its digest does not match). The pending image
- * keeps running; app_main announces this on the UART. */
-bool ota_boot_rollback_refused(void);
+/* NULL normally. When a rollback was due but could not be done, a one-line
+ * "# OTA: ..." text giving the actual cause: "previous slot not verified" (no
+ * lkg record or its digest does not match) or "boot switch failed"
+ * (esp_ota_set_boot_partition returned an error). The pending image keeps
+ * running; app_main prints the line on the UART banner. */
+const char *ota_boot_rollback_note(void);
 
 /* Start the self-validation task when the running image is pending (no-op
  * otherwise). Marks the image valid once WiFi is up and the HTTP server has

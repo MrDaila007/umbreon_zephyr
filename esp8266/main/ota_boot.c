@@ -27,7 +27,7 @@ static const char *TAG = "ota_boot";
 
 /* Written by the app_main / validation / HTTP tasks, read by others. */
 static volatile bool s_pending = false;
-static volatile bool s_rollback_refused = false;
+static const char *volatile s_rollback_note = NULL;
 static volatile bool s_state_bad = false;
 static volatile bool s_heal = false; /* unreadable record: validation soak decides */
 static ota_boot_rec_t s_pending_rec; /* valid while s_pending */
@@ -193,9 +193,9 @@ void ota_boot_invalidate_slot(const esp_partition_t *slot)
     }
 }
 
-bool ota_boot_rollback_refused(void)
+const char *ota_boot_rollback_note(void)
 {
-    return s_rollback_refused;
+    return s_rollback_note;
 }
 
 static volatile ota_rst_kind_t s_rst_kind = OTA_RST_OTHER;
@@ -264,13 +264,15 @@ void ota_boot_init(void)
          * is not proven to hold the last-known-good image. */
         bool proven = other != NULL && slot_proven_good(other);
         bool switched = proven && esp_ota_set_boot_partition(other) == ESP_OK;
-        if (ota_rollback_plan(&in, proven, switched, OTA_MAX_BOOT_ATTEMPTS, &out) ==
-            OTA_ROLLBACK_RESTART) {
+        ota_rollback_result_t res =
+            ota_rollback_plan(&in, proven, switched, OTA_MAX_BOOT_ATTEMPTS, &out);
+        if (res == OTA_ROLLBACK_RESTART) {
             esp_restart();
         }
-        s_rollback_refused = true;
-        ESP_LOGE(TAG, "rollback not possible (%s): staying on the pending image",
-                 proven ? "switch failed" : "previous slot not verified");
+        s_rollback_note = (res == OTA_ROLLBACK_SWITCH_FAILED_STAY)
+            ? "# OTA: rollback failed, boot switch error; staying on this image"
+            : "# OTA: rollback refused, previous slot not verified; staying on this image";
+        ESP_LOGE(TAG, "%s", s_rollback_note);
         act = OTA_BOOT_RUN_PENDING;
     }
 
