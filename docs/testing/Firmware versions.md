@@ -78,6 +78,7 @@ Rule: one row per ESP build that is flashed. Update the row with every flash or 
 
 | ESP | Commit | Date | Built from | Status | Flashed | Notes |
 |---|---|---|---|---|---|---|
+| 1.0.0 | `981fdfb` | 2026-12-14 | `umbreon_zephyr-mono` worktree (has `wifi_config.h`), label `1.0.0 (981fdfb) dev` | `bench`: WS hello and `#ESPVER` show the label, web header badge present, AP up after a second reset (the esptool hard reset after write_flash did not bring the AP up) | Y (2026-12-14, via FTDI `/dev/ttyUSB1`) | car bridge not verified: `$GET` over WS gets no reply while the FTDI is attached to the ESP UART [ASSUMED cause] |
 | pre-1.0.0 (no version yet) | `dcad330` | 2026-12-14 | `dcad330`, label "pre-1.0.0" | `bench`: AP and new web page verified | Y (2026-12-14, via FTDI) | car bridge (UART link to the car) not yet verified |
 
 ## Local git tags
