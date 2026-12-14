@@ -110,7 +110,7 @@ The existing menu pins (GP19, GP22, GP12) use pull-ups, also unaffected.
 |---------|-------|--------|
 | `$ESPFLASH` | `$ESPFLASH:READY`, later `$ESPFLASH:DONE,reason=idle\|no_traffic\|cap,h2e=N,e2h=N,drop=N,rst=0` | Put the ESP into the bootloader and bridge UART0 <-> UART1 raw |
 | `$ESPFLASH` | `$ESPFLASH:NAK:busy` | Car not idle (RUN, countdown, MONITOR, `$DRV`, raw output, recovery, test) |
-| `$ESPFLASH` | `$ESPFLASH:NAK:gpio` / `:uart` | RST/D3 pins or UART not usable |
+| `$ESPFLASH` | `$ESPFLASH:NAK:gpio` / `:uart` / `:mute` | RST/D3 pins or UART not usable; `mute`: more UART log backends than the bridge can restore |
 | `$ESPRST` | `$ESPRST:OK` (or `$ESPRST:NAK:gpio`) | Reset the ESP (RST low 100 ms) without flashing |
 
 Replies go to UART0 only (never to the ESP). Race builds do not contain these

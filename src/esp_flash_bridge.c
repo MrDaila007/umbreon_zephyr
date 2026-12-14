@@ -160,12 +160,43 @@ static int null_out(int c)
 }
 
 static printk_hook_fn_t saved_printk_hook;
+static bool printk_muted; /* a NULL saved hook is a valid state to restore */
 
 #ifdef BRIDGE_MUTE_LOG
-#define BRIDGE_MAX_LOG_BACKENDS 2
-static const struct log_backend *muted_backends[BRIDGE_MAX_LOG_BACKENDS];
+#define BRIDGE_MAX_LOG_BACKENDS 4
+static struct {
+	const struct log_backend *backend;
+	uint32_t level; /* level it ran at before it was disabled */
+} muted_backends[BRIDGE_MAX_LOG_BACKENDS];
 static int muted_count;
+
+static bool is_uart_backend(const struct log_backend *b)
+{
+	return strncmp(b->name, "log_backend_uart", 16) == 0 && log_backend_is_active(b);
+}
+
+static int count_uart_backends(void)
+{
+	int n = 0;
+
+	for (int i = 0; i < log_backend_count_get(); i++) {
+		if (is_uart_backend(log_backend_get(i))) {
+			n++;
+		}
+	}
+	return n;
+}
 #endif
+
+/* Checked before anything is changed, so a refusal leaves the car untouched. */
+static bool console_mute_supported(void)
+{
+#ifdef BRIDGE_MUTE_LOG
+	return count_uart_backends() <= BRIDGE_MAX_LOG_BACKENDS;
+#else
+	return true;
+#endif
+}
 
 static void console_mute(void)
 {
@@ -176,15 +207,23 @@ static void console_mute(void)
 	for (int i = 0; i < log_backend_count_get(); i++) {
 		const struct log_backend *b = log_backend_get(i);
 
-		if (strncmp(b->name, "log_backend_uart", 16) == 0 && log_backend_is_active(b) &&
-		    muted_count < BRIDGE_MAX_LOG_BACKENDS) {
-			log_backend_disable(b);
-			muted_backends[muted_count++] = b;
+		if (!is_uart_backend(b)) {
+			continue;
 		}
+		/* console_mute_supported() guaranteed room; never drop one silently. */
+		__ASSERT(muted_count < BRIDGE_MAX_LOG_BACKENDS, "too many UART log backends");
+		if (muted_count >= BRIDGE_MAX_LOG_BACKENDS) {
+			break;
+		}
+		muted_backends[muted_count].backend = b;
+		muted_backends[muted_count].level = b->cb->level;
+		muted_count++;
+		log_backend_disable(b);
 	}
 #endif
 #ifdef CONFIG_PRINTK
 	saved_printk_hook = __printk_get_hook();
+	printk_muted = true;
 	__printk_hook_install(null_out);
 #endif
 }
@@ -192,15 +231,16 @@ static void console_mute(void)
 static void console_unmute(void)
 {
 #ifdef CONFIG_PRINTK
-	if (saved_printk_hook != NULL) {
+	if (printk_muted) {
 		__printk_hook_install(saved_printk_hook);
 		saved_printk_hook = NULL;
+		printk_muted = false;
 	}
 #endif
 #ifdef BRIDGE_MUTE_LOG
 	for (int i = 0; i < muted_count; i++) {
-		log_backend_enable(muted_backends[i], muted_backends[i]->cb->ctx,
-				   CONFIG_LOG_MAX_LEVEL);
+		log_backend_enable(muted_backends[i].backend, muted_backends[i].backend->cb->ctx,
+				   muted_backends[i].level);
 	}
 	muted_count = 0;
 #endif
@@ -305,6 +345,10 @@ static void cmd_espflash(void)
 {
 	if (!device_is_ready(host_dev) || !device_is_ready(esp_dev)) {
 		wifi_cmd_console_send("$ESPFLASH:NAK:uart\n");
+		return;
+	}
+	if (!console_mute_supported()) {
+		wifi_cmd_console_send("$ESPFLASH:NAK:mute\n");
 		return;
 	}
 	if (!control_try_flash_lock()) {

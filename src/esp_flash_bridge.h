@@ -6,7 +6,7 @@
  *              "$ESPFLASH:READY" on UART0, then bridge UART0 <-> UART1 raw at
  *              115200 until the session ends; "$ESPFLASH:DONE,reason=..." is
  *              printed after the ESP was reset and normal operation restored.
- *              "$ESPFLASH:NAK:busy" if the car is not idle, "...:NAK:gpio" if
+ *              "$ESPFLASH:NAK:busy" if the car is not idle, "...:NAK:gpio|uart|mute" if
  *              the ESP control pins are unusable.
  *   $ESPRST    reset the ESP ("$ESPRST:OK" / "$ESPRST:NAK:gpio").
  */
