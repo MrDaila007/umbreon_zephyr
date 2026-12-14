@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import http.client
 import os
+import re
 import socket
 import struct
 import sys
@@ -24,11 +25,21 @@ KEY_ENV = "UMBREON_OTA_KEY"
 PLACEHOLDER = "CHANGE-ME-OTA-KEY"
 
 
-def load_key(key_file, environ=None):
+TIMEOUT_S = 120  # ensure_lkg hashing plus the flash erase can take tens of seconds
+
+
+def key_file_warning(mode):
+    """Warning text when a key file is readable by group/others, else None."""
+    if mode & 0o077:
+        return "warning: key file is group/world accessible (mode %o); chmod 600 it" % (mode & 0o777)
+    return None
+
+
+def load_key(key_file, environ=None, opener=open):
     """Key from --key-file (first line) or the environment; None if absent."""
     environ = os.environ if environ is None else environ
     if key_file:
-        with open(key_file, "r", encoding="utf-8") as f:
+        with opener(key_file, "r", encoding="utf-8") as f:
             key = f.readline().rstrip("\r\n")
     else:
         key = environ.get(KEY_ENV, "")
@@ -46,7 +57,7 @@ def auth_headers(image, key, nonce_hex):
     return digest.hex(), mac.hex()
 
 
-def fetch_nonce(host, port, timeout=30):
+def fetch_nonce(host, port, timeout=TIMEOUT_S):
     """Ask the device for its single-use upload nonce (valid about 30 s)."""
     conn = http.client.HTTPConnection(host, port, timeout=timeout)
     try:
@@ -62,7 +73,7 @@ def fetch_nonce(host, port, timeout=30):
     return body
 
 
-def upload(host, port, image, key, timeout=30, progress=True):
+def upload(host, port, image, key, timeout=TIMEOUT_S, progress=True):
     nonce_hex = fetch_nonce(host, port, timeout)
     sha_hex, auth_hex = auth_headers(image, key, nonce_hex)
     conn = http.client.HTTPConnection(host, port, timeout=timeout)
@@ -82,18 +93,34 @@ def upload(host, port, image, key, timeout=30, progress=True):
                 print("\rsent %d / %d bytes (%d%%)" % (sent, len(image), 100 * sent // len(image)),
                       end="", file=sys.stderr, flush=True)
     except (BrokenPipeError, ConnectionResetError):
-        print("\nconnection closed by the ESP while sending (rejected?)", file=sys.stderr)
+        print("\nconnection closed by the ESP while sending (rejected?); reading its reply",
+              file=sys.stderr)
     if progress:
         print(file=sys.stderr)
-    resp = conn.getresponse()
-    body = resp.read().decode("utf-8", "replace").strip()
-    conn.close()
+    try:
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8", "replace").strip()
+    except (OSError, http.client.HTTPException) as e:
+        raise RuntimeError("no HTTP reply from the ESP after the upload: %s" % e)
+    finally:
+        conn.close()
     return resp.status, body
 
 
+def _recv(sock, n=512):
+    data = sock.recv(n)
+    if not data:
+        raise EOFError("connection closed")
+    return data
+
+
 def ws_hello(host, port=81, timeout=5):
-    """First text frame the bridge sends after the WebSocket handshake."""
-    s = socket.create_connection((host, port), timeout=timeout)
+    """First text frame the bridge sends after the WebSocket handshake, or None
+    (connection failed or closed early)."""
+    try:
+        s = socket.create_connection((host, port), timeout=timeout)
+    except OSError:
+        return None
     try:
         nonce = base64.b64encode(os.urandom(16)).decode()
         s.sendall(("GET / HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\n"
@@ -101,28 +128,33 @@ def ws_hello(host, port=81, timeout=5):
                    "Sec-WebSocket-Version: 13\r\n\r\n" % (host, port, nonce)).encode())
         buf = b""
         while b"\r\n\r\n" not in buf:
-            chunk = s.recv(512)
-            if not chunk:
-                return None
-            buf += chunk
+            buf += _recv(s)
         head, _, rest = buf.partition(b"\r\n\r\n")
         if b" 101 " not in head.split(b"\r\n")[0]:
             return None
         while len(rest) < 2:
-            rest += s.recv(512)
+            rest += _recv(s)
         n = rest[1] & 0x7F
         off = 2
         if n == 126:
             while len(rest) < 4:
-                rest += s.recv(512)
+                rest += _recv(s)
             n, off = struct.unpack(">H", rest[2:4])[0], 4
         while len(rest) < off + n:
-            rest += s.recv(512)
+            rest += _recv(s)
         return rest[off:off + n].decode("utf-8", "replace")
-    except OSError:
+    except (OSError, EOFError):
         return None
     finally:
         s.close()
+
+
+def hello_label(hello):
+    """Version label (without the heap suffix) of a WS hello line, or None."""
+    if not hello:
+        return None
+    m = re.search(r"ESP=(.+?)(?: heap=\d+/\d+)?$", hello)
+    return m.group(1).strip() if m else None
 
 
 def wait_for_hello(host, wait_s, down_first=True):
@@ -146,8 +178,17 @@ def main(argv=None):
     ap.add_argument("--wait", type=int, default=60, help="seconds to wait for the ESP to come back")
     ap.add_argument("--no-wait", action="store_true")
     ap.add_argument("--expect", help="text that must appear in the WS hello line after the update (e.g. 1.1.0)")
+    ap.add_argument("--allow-same", action="store_true",
+                    help="do not fail when the version after the reboot equals the one before")
     args = ap.parse_args(argv)
 
+    if args.key_file:
+        try:
+            warn = key_file_warning(os.stat(args.key_file).st_mode)
+        except OSError:
+            warn = None
+        if warn:
+            print(warn, file=sys.stderr)
     key = load_key(args.key_file)
     if not key:
         print("error: no OTA key: set %s or pass --key-file" % KEY_ENV, file=sys.stderr)
@@ -166,7 +207,7 @@ def main(argv=None):
     print("uploading %s (%d bytes) to http://%s:%d/ota" % (args.image, len(image), args.host, args.port))
     try:
         status, body = upload(args.host, args.port, image, key)
-    except (OSError, http.client.HTTPException) as e:
+    except (OSError, http.client.HTTPException, RuntimeError) as e:
         print("error: upload failed: %s" % e, file=sys.stderr)
         return 1
     print("response: HTTP %d: %s" % (status, body))
@@ -185,6 +226,13 @@ def main(argv=None):
     if args.expect and args.expect not in hello:
         print("error: expected %r in the hello line" % args.expect, file=sys.stderr)
         return 1
+    if not args.expect and not args.allow_same:
+        old, new = hello_label(before), hello_label(hello)
+        if old and new and old == new:
+            print("error: version after the reboot equals the one before (%s): the update was "
+                  "rolled back or the image is unchanged; pass --allow-same to accept" % new,
+                  file=sys.stderr)
+            return 1
     return 0
 
 
