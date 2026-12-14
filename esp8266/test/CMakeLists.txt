@@ -23,6 +23,7 @@ set(UNITY_SRC unity/unity.c)
 set(SRC_UNDER_TEST
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/ws_handshake.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/bridge_cmd.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/status_format.c
 )
 
 # Test sources
@@ -33,6 +34,8 @@ set(TEST_SOURCES
     test_ws_frame.c
     test_bridge_cmd.c
     test_bridge_version.c
+    test_bridge_version_fallback.c
+    test_status_format.c
     run_all_tests.c
 )
 

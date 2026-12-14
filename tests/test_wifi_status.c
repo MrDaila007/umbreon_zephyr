@@ -40,6 +40,15 @@ int main(void)
 	assert(old.ready && old.is_ap && old.rssi == -42);
 	wifi_status_update("# IP: 10.0.0.1");
 	assert(!strcmp(old.ip, "192.168.4.1"));
+	/* UMB-68: the bridge adds "# ESP: <label>"; the car must ignore it. */
+	struct wifi_status before, after;
+	wifi_status_get_copy(&before);
+	wifi_status_update("# ESP: 1.0.0 (abc1234) dev+dirty");
+	wifi_status_update("# ESP: 1.0.0 (abc1234) dev");
+	wifi_status_get_copy(&after);
+	assert(memcmp(&before, &after, sizeof(before)) == 0);
+	assert(after.ready && after.is_ap && after.rssi == -42);
+	assert(!strcmp(after.ip, "10.0.0.1"));
 	writer(NULL);
 	pthread_t w, r;
 	pthread_create(&w, NULL, writer, NULL);

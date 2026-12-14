@@ -57,6 +57,10 @@ extern void test_ws_frame_build_small(void);
 extern void test_ws_frame_build_extended(void);
 extern void test_ws_send_classify(void);
 extern void test_bridge_espver_exact(void);
+extern void test_status_worst_case_fits_and_keeps_status_line(void);
+extern void test_status_sta_normal(void);
+extern void test_status_truncation_keeps_essential_lines(void);
+extern void test_bridge_version_fallback_label(void);
 extern void test_bridge_version_is_semver(void);
 extern void test_bridge_version_label_format(void);
 
@@ -128,6 +132,10 @@ int main(void)
     /* Bridge version label (UMB-68) */
     RUN_TEST(test_bridge_version_is_semver);
     RUN_TEST(test_bridge_version_label_format);
+    RUN_TEST(test_status_worst_case_fits_and_keeps_status_line);
+    RUN_TEST(test_status_sta_normal);
+    RUN_TEST(test_status_truncation_keeps_essential_lines);
+    RUN_TEST(test_bridge_version_fallback_label);
 
     return UNITY_END();
 }

@@ -7,6 +7,7 @@
 #include "shared_state.h"
 #include "app_config.h"
 #include "bridge_version.h"
+#include "status_format.h"
 #include "uart_driver.h"
 #include "wifi_manager.h"
 #include "http_server.h"
@@ -61,7 +62,7 @@ void app_main(void)
     wifi_manager_init();
 
     /* 5. Print WiFi status over UART */
-    char status[224];
+    static char status[WIFI_STATUS_MAX]; /* keep it off the main task stack */
     wifi_manager_get_status(status, sizeof(status));
     uart_send_str(status);
 

@@ -250,7 +250,10 @@ test('map: "All sensors" choice is persisted in localStorage', () => {
 
 test('header shows the ESP bridge version from the WS hello line', () => {
   const u = load();
-  assert.ok(/hid/.test(u.el('espV').className) || u.el('espV').textContent === '');
+  /* precondition: the badge ships hidden and empty (harness does not parse HTML) */
+  assert.ok(/id="espV"[^>]*class="hid"/.test(fs.readFileSync(path.join(__dirname, '../../main/web_ui.cpp'), 'utf8')));
+  assert.strictEqual(u.el('espV').textContent, '');
+  u.el('espV').classList.add('hid');
   u.rx('# Umbreon WiFi Bridge \u2014 connected, ESP=1.0.3 (abc1234) dev+dirty');
   assert.strictEqual(u.el('espV').textContent, 'ESP 1.0.3');
   assert.ok(u.el('espV').title.includes('1.0.3 (abc1234) dev+dirty'), u.el('espV').title);

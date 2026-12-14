@@ -4,6 +4,7 @@
 #include "wifi_manager.h"
 #include "wifi_cipher.h"
 #include "bridge_cmd.h"
+#include "status_format.h"
 
 #include "driver/uart.h"
 #include "esp_vfs_dev.h"
@@ -46,7 +47,8 @@ static void handle_line(const char *line, uint16_t len)
 
     /* Intercept #WIFISTATUS — reply to Pico, do NOT forward to clients */
     if (len == 11 && memcmp(line, "#WIFISTATUS", 11) == 0) {
-        char status[224];
+        /* static: 2 KB UART task stack; only this task uses it */
+        static char status[WIFI_STATUS_MAX];
         wifi_manager_get_status(status, sizeof(status));
         uart_send_str(status);
         return;

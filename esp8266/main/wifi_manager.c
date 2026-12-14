@@ -3,6 +3,7 @@
 #include "shared_state.h"
 #include "app_config.h"
 #include "bridge_version.h"
+#include "status_format.h"
 
 #include "esp_wifi.h"
 #include "esp_event_loop.h"
@@ -256,40 +257,34 @@ static void encrypt_field_hex(const char *text, size_t max_len,
     cfg_to_hex(enc, n, out, out_sz);
 }
 
+_Static_assert(sizeof(ESP_VERSION_LABEL) <= ESP_LABEL_MAX + 1,
+               "ESP_VERSION_LABEL longer than ESP_LABEL_MAX");
+
 void wifi_manager_get_status(char *buf, size_t buflen)
 {
     char ip_str[16] = "0.0.0.0";
-    char ssid_hex[67] = "";  /* max 32 bytes → 64 hex chars + NUL */
+    char ssid_hex[STATUS_SSID_HEX_MAX + 1] = "";
+    char pass_hex[STATUS_PASS_HEX_MAX + 1] = "";
+    int rssi = 0;
+    bool ap = !g_wifi_is_sta;
 
-    if (g_wifi_is_sta) {
+    if (!ap) {
         tcpip_adapter_ip_info_t info;
         if (tcpip_adapter_get_ip_info(TCPIP_ADAPTER_IF_STA, &info) == ESP_OK)
             snprintf(ip_str, sizeof(ip_str), IPSTR, IP2STR(&info.ip));
         encrypt_field_hex(s_connected_ssid, 32, ssid_hex, sizeof(ssid_hex));
-        int rssi = wifi_manager_get_rssi();
-        snprintf(buf, buflen,
-                 "# Mode: STA\r\n"
-                 "# ESP: " ESP_VERSION_LABEL "\r\n"
-                 "# SSID: %s\r\n"
-                 "# IP: %s\r\n"
-                 "# RSSI: %d\r\n"
-                 "# Status: ready\r\n",
-                 ssid_hex, ip_str, rssi);
+        rssi = wifi_manager_get_rssi();
     } else {
         tcpip_adapter_ip_info_t info;
         if (tcpip_adapter_get_ip_info(TCPIP_ADAPTER_IF_AP, &info) == ESP_OK)
             snprintf(ip_str, sizeof(ip_str), IPSTR, IP2STR(&info.ip));
-        char pass_hex[129];  /* max 63 bytes → 126 hex chars + NUL */
         encrypt_field_hex(AP_SSID, 32, ssid_hex, sizeof(ssid_hex));
         encrypt_field_hex(AP_PASS, 63, pass_hex, sizeof(pass_hex));
-        snprintf(buf, buflen,
-                 "# Mode: AP\r\n"
-                 "# ESP: " ESP_VERSION_LABEL "\r\n"
-                 "# SSID: %s\r\n"
-                 "# AP Pass: %s\r\n"
-                 "# IP: %s\r\n"
-                 "# Status: ready\r\n",
-                 ssid_hex, pass_hex, ip_str);
+    }
+    if (status_format(buf, buflen, ap, ESP_VERSION_LABEL, ssid_hex, pass_hex,
+                      ip_str, rssi) < 0) {
+        ESP_LOGE(TAG, "status block truncated (buf %u), essential lines only",
+                 (unsigned)buflen);
     }
 }
 
