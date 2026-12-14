@@ -169,6 +169,28 @@ class Upload(unittest.TestCase):
         self.assertEqual((status, body), (403, "authentication failed"))
 
 
+class NonceRetry(unittest.TestCase):
+    def test_retries_on_429_then_succeeds(self):
+        replies = [429, 429, 200]
+        sleeps = []
+        class Conn(FakeConn):
+            def getresponse(self):
+                st = replies.pop(0)
+                return FakeResp(st, FakeConn.nonce.encode() if st == 200 else b"nonce rate limited")
+        with mock.patch("http.client.HTTPConnection", Conn):
+            n = esp_ota.fetch_nonce("h", 80, sleep=sleeps.append)
+        self.assertEqual(n, FakeConn.nonce)
+        self.assertEqual(len(sleeps), 2)
+
+    def test_gives_up_after_the_last_try(self):
+        class Conn(FakeConn):
+            def getresponse(self):
+                return FakeResp(429, b"nonce rate limited")
+        with mock.patch("http.client.HTTPConnection", Conn):
+            with self.assertRaises(RuntimeError):
+                esp_ota.fetch_nonce("h", 80, tries=3, sleep=lambda s: None)
+
+
 class SameVersion(unittest.TestCase):
     def run_main(self, before, after, extra=()):
         image = io.BytesIO(b"\xe9" + b"\0" * 20)

@@ -73,9 +73,17 @@ bool ota_auth_ok(ota_sha256_fn sha, const char *key, const uint8_t nonce[OTA_NON
  * OTA_NONCE_TTL_MS. A wrong nonce does not burn the outstanding one. */
 typedef struct {
     bool     valid;
+    bool     issued_once;   /* issued_ms is meaningful (kept after consumption) */
     uint8_t  val[OTA_NONCE_LEN];
     uint32_t issued_ms;
 } ota_nonce_state_t;
+
+/* Issuing is rate-limited globally to one nonce per OTA_NONCE_MIN_GAP_MS so an
+ * AP client cannot flood-replace the nonce a legitimate client is using. When
+ * allowed, the new nonce still REPLACES the old one (an attacker can never hold
+ * the only nonce for its whole 30 s). */
+#define OTA_NONCE_MIN_GAP_MS 1000
+bool ota_nonce_may_issue(const ota_nonce_state_t *st, uint32_t now_ms, uint32_t min_gap_ms);
 
 void ota_nonce_issue(ota_nonce_state_t *st, const uint8_t rnd[OTA_NONCE_LEN], uint32_t now_ms);
 bool ota_nonce_consume(ota_nonce_state_t *st, const uint8_t presented[OTA_NONCE_LEN],

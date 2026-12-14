@@ -763,3 +763,27 @@ void test_retry_is_bounded_and_logging_rate_limited(void)
     TEST_ASSERT_TRUE(log_now);                              /* and logged once more */
     TEST_ASSERT_EQUAL_UINT(10, fails);
 }
+
+void test_nonce_issue_is_rate_limited_but_still_replaces(void)
+{
+    ota_nonce_state_t st = { 0 };
+    uint8_t a[16], b[16];
+    memset(a, 1, 16); memset(b, 2, 16);
+    TEST_ASSERT_TRUE(ota_nonce_may_issue(&st, 0, OTA_NONCE_MIN_GAP_MS));      /* first ever */
+    ota_nonce_issue(&st, a, 5000);
+    TEST_ASSERT_FALSE(ota_nonce_may_issue(&st, 5000, OTA_NONCE_MIN_GAP_MS));
+    TEST_ASSERT_FALSE(ota_nonce_may_issue(&st, 5999, OTA_NONCE_MIN_GAP_MS));
+    TEST_ASSERT_TRUE(ota_nonce_may_issue(&st, 6000, OTA_NONCE_MIN_GAP_MS));
+    /* still limited after the nonce was consumed */
+    TEST_ASSERT_TRUE(ota_nonce_consume(&st, a, 5100));
+    TEST_ASSERT_FALSE(ota_nonce_may_issue(&st, 5200, OTA_NONCE_MIN_GAP_MS));
+    /* replace semantics: a later issue invalidates the earlier nonce */
+    ota_nonce_issue(&st, a, 7000);
+    ota_nonce_issue(&st, b, 8000);
+    TEST_ASSERT_FALSE(ota_nonce_consume(&st, a, 8100));
+    TEST_ASSERT_TRUE(ota_nonce_consume(&st, b, 8100));
+    /* tick wrap */
+    ota_nonce_state_t w = { .issued_once = true, .issued_ms = 0xFFFFFF00u };
+    TEST_ASSERT_FALSE(ota_nonce_may_issue(&w, 0xFFFFFF80u, OTA_NONCE_MIN_GAP_MS));
+    TEST_ASSERT_TRUE(ota_nonce_may_issue(&w, 0x000003F0u, OTA_NONCE_MIN_GAP_MS));
+}

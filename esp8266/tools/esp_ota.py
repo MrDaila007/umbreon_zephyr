@@ -57,15 +57,20 @@ def auth_headers(image, key, nonce_hex):
     return digest.hex(), mac.hex()
 
 
-def fetch_nonce(host, port, timeout=TIMEOUT_S):
-    """Ask the device for its single-use upload nonce (valid about 30 s)."""
-    conn = http.client.HTTPConnection(host, port, timeout=timeout)
-    try:
-        conn.request("GET", "/ota/nonce")
-        resp = conn.getresponse()
-        body = resp.read().decode("ascii", "replace").strip()
-    finally:
-        conn.close()
+def fetch_nonce(host, port, timeout=TIMEOUT_S, tries=5, sleep=time.sleep):
+    """Ask the device for its single-use upload nonce (valid about 30 s). The
+    device issues at most one per second (HTTP 429): retry a few times."""
+    for attempt in range(tries):
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        try:
+            conn.request("GET", "/ota/nonce")
+            resp = conn.getresponse()
+            body = resp.read().decode("ascii", "replace").strip()
+        finally:
+            conn.close()
+        if resp.status != 429 or attempt == tries - 1:
+            break
+        sleep(1.2)
     if resp.status != 200:
         raise RuntimeError("nonce request failed: HTTP %d: %s" % (resp.status, body))
     if len(body) != 32 or any(c not in "0123456789abcdefABCDEF" for c in body):

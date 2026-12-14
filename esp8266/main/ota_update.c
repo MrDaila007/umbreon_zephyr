@@ -53,6 +53,13 @@ void ota_handle_nonce(int fd)
         respond(fd, 503, "Service Unavailable", "OTA state unreadable, refusing updates");
         return;
     }
+    if (!ota_nonce_may_issue(&s_nonce, now_ms(), OTA_NONCE_MIN_GAP_MS)) {
+        static const char busy[] =
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Type: text/plain\r\n"
+            "Content-Length: 19\r\nConnection: close\r\n\r\nnonce rate limited\n";
+        send(fd, busy, sizeof(busy) - 1, 0);
+        return;
+    }
     uint8_t rnd[OTA_NONCE_LEN];
     esp_fill_random(rnd, sizeof(rnd));
     ota_nonce_issue(&s_nonce, rnd, now_ms());

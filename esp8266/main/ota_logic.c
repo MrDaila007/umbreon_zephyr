@@ -238,6 +238,12 @@ void ota_nonce_issue(ota_nonce_state_t *st, const uint8_t rnd[OTA_NONCE_LEN], ui
     memcpy(st->val, rnd, OTA_NONCE_LEN);
     st->issued_ms = now_ms;
     st->valid = true;
+    st->issued_once = true;
+}
+
+bool ota_nonce_may_issue(const ota_nonce_state_t *st, uint32_t now_ms, uint32_t min_gap_ms)
+{
+    return !st->issued_once || (uint32_t)(now_ms - st->issued_ms) >= min_gap_ms;
 }
 
 bool ota_nonce_consume(ota_nonce_state_t *st, const uint8_t presented[OTA_NONCE_LEN],
