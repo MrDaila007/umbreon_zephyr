@@ -1,8 +1,10 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include "esp_err.h"
 #include "esp_partition.h"
+#include "ota_logic.h"
 
 /* Boot-time OTA bookkeeping (state machine in ota_logic.c). See docs/ota.md. */
 
@@ -53,3 +55,13 @@ void ota_validate_start(void);
  * seen by `task` (NULL = the calling task), in bytes (this port counts stack in
  * bytes). Called after an upload and after validation to size the stacks. */
 void ota_announce_stack(const char *name, void *task_handle);
+
+/* Leave the restart-intent marker (RTC no-init RAM) and restart. EVERY
+ * esp_restart() in this firmware goes through here: the ESP8266 reports a
+ * software restart as an external reset, so the marker is the only way the next
+ * boot can tell it from a power event. Does not return. */
+void ota_restart(ota_intent_kind_t kind) __attribute__((noreturn));
+
+/* One-line boot diagnostic "# OTA: boot rst=<n> intent=<0|1> state=<s>
+ * attempts=<n> slot=0x<offset>" (also the #OTASTATE reply). */
+void ota_boot_diag(char *buf, size_t cap);

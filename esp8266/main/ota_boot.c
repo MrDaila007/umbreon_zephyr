@@ -7,6 +7,7 @@
 #include "ws_server.h"
 
 #include "esp_log.h"
+#include "esp_attr.h"
 #include "esp_system.h"
 #include "esp_ota_ops.h"
 #include "nvs_flash.h"
@@ -202,6 +203,28 @@ const char *ota_boot_rollback_note(void)
 
 static volatile ota_rst_kind_t s_rst_kind = OTA_RST_OTHER;
 
+/* Survives a software restart, never loaded or zeroed by startup code. */
+static RTC_NOINIT_ATTR ota_intent_t s_intent;
+
+static int s_diag_rst = 0;
+static int s_diag_intent = 0;
+static uint8_t s_diag_state = 0;
+static uint8_t s_diag_attempts = 0;
+static uint32_t s_diag_slot = 0;
+
+void ota_restart(ota_intent_kind_t kind)
+{
+    ota_intent_make(&s_intent, kind);
+    esp_restart();
+}
+
+void ota_boot_diag(char *buf, size_t cap)
+{
+    snprintf(buf, cap, "# OTA: boot rst=%d intent=%d state=%u attempts=%u slot=0x%x%s",
+             s_diag_rst, s_diag_intent, (unsigned)s_diag_state, (unsigned)s_diag_attempts,
+             (unsigned)s_diag_slot, s_state_bad ? " bad" : "");
+}
+
 static ota_reset_reason_t map_reset_reason(esp_reset_reason_t r)
 {
     switch (r) {
@@ -221,6 +244,12 @@ static ota_reset_reason_t map_reset_reason(esp_reset_reason_t r)
 
 void ota_boot_init(void)
 {
+    /* Read and clear the restart-intent marker first, on every path. */
+    bool intent = ota_intent_valid(&s_intent);
+    memset(&s_intent, 0, sizeof(s_intent)); /* one-shot: a later power cycle must not see it */
+    s_diag_rst = (int)esp_reset_reason();
+    s_diag_intent = intent ? 1 : 0;
+
     /* wifi_manager also calls nvs_flash_init(); a second call is a no-op.
      * Fail-closed choice: this module never erases NVS. Any error here (e.g.
      * ESP_ERR_NVS_NO_FREE_PAGES, ESP_ERR_NVS_NEW_VERSION_FOUND) leaves the OTA
@@ -240,6 +269,7 @@ void ota_boot_init(void)
         s_state_bad = true;
         return;
     }
+    s_diag_slot = running->address;
     const esp_partition_t *other = esp_ota_get_next_update_partition(running);
 
     ota_boot_rec_t in, out;
@@ -258,8 +288,10 @@ void ota_boot_init(void)
      * has stayed up OTA_POWER_REFUND_MS, so battery power cycles do not burn
      * attempts but a fast crash/brownout loop still rolls back. */
     s_attempts_at_boot = in.attempts;
-    s_rst_kind = ota_classify_reset(map_reset_reason(esp_reset_reason()));
+    s_rst_kind = ota_classify_boot(intent, map_reset_reason(esp_reset_reason()));
     ota_boot_action_t act = ota_boot_decide(&in, running->address, OTA_MAX_BOOT_ATTEMPTS, &out);
+    s_diag_state = out.state;
+    s_diag_attempts = out.attempts;
     if (act == OTA_BOOT_ROLLBACK) {
         /* Switch the boot slot FIRST and leave the record alone: a reset
          * between the two then still means PENDING-for-the-bad-slot, which the
@@ -270,7 +302,7 @@ void ota_boot_init(void)
         ota_rollback_result_t res =
             ota_rollback_plan(&in, proven, switched, OTA_MAX_BOOT_ATTEMPTS, &out);
         if (res == OTA_ROLLBACK_RESTART) {
-            esp_restart();
+            ota_restart(OTA_INTENT_ROLLBACK);
         }
         s_rollback_note = (res == OTA_ROLLBACK_SWITCH_FAILED_STAY)
             ? "# OTA: rollback failed, boot switch error; staying on this image"
@@ -402,7 +434,7 @@ static void validate_task(void *arg)
             if (log_now) ESP_LOGE(TAG, "cannot mark image valid (%u)", fails);
             if (exhausted) {
                 if (ota_exhaust_action(s_counter_persisted, s_heal) == OTA_EXHAUST_RESTART) {
-                    esp_restart();
+                    ota_restart(OTA_INTENT_STORE_EXHAUSTED);
                 }
                 /* the boot-time counter write failed: restarting would loop
                  * forever with no rollback, so stay up and stop retrying */
@@ -411,7 +443,7 @@ static void validate_task(void *arg)
                 return;
             }
         } else if (r == OTA_VALIDATE_TIMEOUT) {
-            esp_restart(); /* counts as a failed boot of the pending image */
+            ota_restart(OTA_INTENT_VALIDATE_TIMEOUT); /* counts as a failed boot of the pending image */
         }
         vTaskDelay(pdMS_TO_TICKS(OTA_VALIDATE_POLL_MS));
     }

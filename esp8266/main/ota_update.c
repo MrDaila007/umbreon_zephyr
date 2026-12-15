@@ -303,7 +303,7 @@ void ota_handle_upload(int fd, const ota_request_t *rq, const uint8_t *prefix,
     ota_announce_stack("http", NULL);
     close(fd);
     vTaskDelay(pdMS_TO_TICKS(500));
-    esp_restart();
+    ota_restart(OTA_INTENT_OTA_REBOOT);
 
 done:
     s_busy = false;
