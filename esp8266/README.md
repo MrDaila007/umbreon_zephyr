@@ -45,7 +45,8 @@ make monitor    # Serial monitor @ 74880 baud
 ### WiFi firmware update (OTA)
 
 Two OTA slots (2 x 0xF0000). The first flash with this layout is a full serial
-flash (`make flash`); after that `UMBREON_OTA_KEY=<key> make ota` uploads
+flash (`make flash`) plus a one-time `esptool.py erase_region 0x9000 0x4000`
+(old NVS no longer fits, see docs/ota.md); after that `UMBREON_OTA_KEY=<key> make ota` uploads
 `build/umbreon_esp_web.bin` to `http://192.168.4.1/ota`. Uploads need the
 `OTA_KEY` from `include/wifi_config.h` (HMAC-SHA256 over a single-use nonce and the image digest);
 without a configured key OTA is disabled. A new image must pass a self-check

@@ -74,8 +74,20 @@ PATH=/tmp/esp-venv/bin:$PATH make flash IDF_PATH=/media/user/D/Misc/ESP8266_RTOS
 
 which writes `0x0 bootloader.bin`, `0x8000 partition-table.bin`,
 `0xd000 ota_data_initial.bin`, `0x10000 umbreon_esp_web.bin`.
-The `nvs` partition stays at `0x9000` (0x4000), so saved WiFi override settings
-survive. Layout:
+
+**Then erase the NVS region once** (verified on hardware 2026-12-15):
+
+```bash
+python esptool.py -p /dev/ttyUSB1 erase_region 0x9000 0x4000
+```
+
+The old single-app table had `nvs` at `0x9000` with size `0x6000`; the two-OTA
+table shrinks it to `0x4000` and puts `otadata` at `0xd000` over the old NVS
+tail. The truncated NVS has no free page, and the SDK startup code
+(`esp_mac_init()`, before `app_main`) asserts on `ESP_ERR_NVS_NO_FREE_PAGES`
+(`Init NVS error=4365`), so the ESP boot-loops at 74880 baud. Saved NVS data
+(WiFi override settings) is lost by this migration; take a full backup first
+(`esptool.py read_flash 0 0x200000 backup.bin`). Layout:
 
 | Name | Offset | Size |
 |------|--------|------|

@@ -94,7 +94,9 @@ idf.py -p /dev/ttyACM0 flash
 ### Switching to the two-OTA partition table / WiFi updates
 
 The first flash with the two-OTA table must be a full serial flash (`make flash`
-writes bootloader, partition table, otadata and app). If a local `sdkconfig`
+writes bootloader, partition table, otadata and app), followed once by
+`esptool.py erase_region 0x9000 0x4000`: the old NVS no longer fits and the
+SDK boot-loops on it (see [ota.md](ota.md)). If a local `sdkconfig`
 exists from the older single-app build, move it to the Trash so
 `sdkconfig.defaults` is applied again. Later updates: `make ota`. Details in
 [ota.md](ota.md).
