@@ -135,7 +135,7 @@ ESP8266 has ~80 KB of user RAM. Total usage is well within budget.
 | Bootloader, partition table, NVS, otadata, phy_init | up to 0x10000 (64 KB) |
 | ota_0 (application slot) | 0xF0000 (960 KB) |
 | ota_1 (second slot, WiFi update target) | 0xF0000 (960 KB) |
-| Application image today | about 520 KB (`build/umbreon_esp_web.bin`, 539 488 B in T-20261215-04), includes the ~53 KB `PAGE_HTML` |
+| Application image today | about 527 KiB (`build/umbreon_esp_web.bin`, 539 488 B in T-20261215-04), includes the embedded web page (`PAGE_HTML`) |
 | **Layout** | 2 MB flash, see [ota.md](ota.md#first-flash-serial-once) |
 
 ## Design Principles

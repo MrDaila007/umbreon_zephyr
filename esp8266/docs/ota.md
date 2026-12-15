@@ -169,6 +169,7 @@ refused with `413` before anything is touched.
 ### Server behaviour
 
 1. `400`/`401`/`411` for missing or malformed `Content-Length`, `X-SHA256`,
+   (`431` for incomplete or oversized request headers),
    `X-OTA-Auth`. Then the gate: `403` no usable `OTA_KEY`, `503` OTA state
    unreadable, `403` nonce missing/expired/reused, `403` bad auth, `409` running
    image still pending or another update running.

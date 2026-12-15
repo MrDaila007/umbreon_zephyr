@@ -129,11 +129,11 @@ Preserved verbatim (pre-merge) as `AGENTS.original.md`.
 ## Build
 - Race / track (default, no UART0 debug): `make build` or `make build-race` → `./build`
 - Pico 2W race build (same pins, ESP8266, onboard radio off): `make build-pico2w` → `./build-pico2w`
-- Stable channel: `make build-stable` (Pico 2W: `make build-stable-pico2w`); refuses unless the tree is clean and HEAD is at annotated tag `fw/<FW_VERSION>` whose message contains `STABLE`. Tag with `git tag -a fw/<ver> <commit> -m "FW <ver>: STABLE ..."`. All other builds are channel `dev`.
+- Stable channel: `make build-stable` (Pico 2W: `make build-stable-pico2w`); refuses unless the tree is clean and HEAD is at annotated tag `fw/<FW_VERSION>` whose message's first line is `FW <FW_VERSION>: STABLE ...` (checked by `tools/check_stable.sh`). Tag with `git tag -a fw/<ver> <commit> -m "FW <ver>: STABLE ..."`. All other builds are channel `dev`.
 - Bench debug (UART0 console, logs, $ commands on GP16/GP17): `make build-bench` → `./build-bench`; Pico 2W: `make build-bench-pico2w`
 - USB console (bench): `make build-usb`; Pico 2W: `make build-usb-pico2w`
 - HIL (no sensors): `make build-hil`; Pico 2W: `make build-hil-pico2w`
-- Stable channel (clean tree at an annotated `fw/<FW_VERSION>` tag whose message contains `STABLE`): `make build-stable` (Pico 2W: `make build-stable-pico2w`; gate only: `make check-stable`, `tools/check_stable.sh`). Plain builds are channel `dev`.
+- Stable channel (clean tree at an annotated `fw/<FW_VERSION>` tag whose message's first line is `FW <FW_VERSION>: STABLE ...` (checked by `tools/check_stable.sh`)): `make build-stable` (Pico 2W: `make build-stable-pico2w`; gate only: `make check-stable`, `tools/check_stable.sh`). Plain builds are channel `dev`.
 - The race build has **no UART0 console** (`race.conf`: no console, logs, `$` commands on UART0). Use `make build-bench` whenever UART0 is needed (Debug Probe, `$ESPFLASH`, `$ESPRST`, `$FI`). Protocol replies are echoed to UART0 only with `CONFIG_APP_WIFI_DEBUG_UART_MIRROR=y` (default off).
 - Manual west build: `cd /media/user/D/Misc/zephyrproject-v4.4 && source .venv/bin/activate && west build -b rpi_pico2/rp2350a/m33 -d /path/to/umbreon_zephyr/build --pristine always /path/to/umbreon_zephyr`
 - Pico 2W manual west build: same command with `-b rpi_pico2/rp2350a/m33/w` and `-d /path/to/umbreon_zephyr/build-pico2w`
