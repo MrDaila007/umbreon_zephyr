@@ -6,7 +6,7 @@
 - Debug physical link: UART0 at 115200 baud (GP16 TX, GP17 RX)
 - Bridge: ESP8266 with custom firmware on UART1 (transparent serial-to-WiFi)
 - Format: ASCII, prefix `$`, terminator `\n`
-- Responses use the same format and are mirrored to the debug UART
+- Responses use the same format. They are copied to the debug UART only in a bench build with `CONFIG_APP_WIFI_DEBUG_UART_MIRROR=y` (default off); the race build has no UART0 console at all
 
 ### Line framing
 
@@ -566,6 +566,7 @@ decimals and, for very small or large values, exponent form (`5e-05`).
   repeated about every second) for the whole upload. WS lines `# OTA: begin|ok, rebooting|failed: ...`
   are broadcast and telemetry is paused during the upload.
   See `esp8266/docs/ota.md`.
+- `#OTASTATE` returns `# OTA: boot rst=<n> intent=<0|1> state=<0 valid|1 pending> attempts=<n> slot=0x<offset>` to the asking client only (never forwarded to the car). Use it to watch an OTA update and rollback (`esp8266/docs/ota.md`).
 
 ## Internal Bridge Protocol (Pico ↔ ESP)
 

@@ -176,5 +176,13 @@ flash writes can leave the line silent for several seconds (esptool allows
   loader included) runs at 115200 (about 1 minute for a ~500 kB image).
 - One session at a time, UART0 console only; the probe is a plain UART, not
   USB, so there is no hardware flow control.
-- Hardware verification pending (see the report of this change): bootloader
-  entry timing, reset-default pad levels, end-to-end esptool run.
+- **Never run on hardware** as of 2026-12-15 [VERIFIED: no test-log row; the
+  GP20/GP21 wires are not soldered]. Pending: bootloader entry timing,
+  reset-default pad levels, the 45 s idle timeout against a real image,
+  end-to-end esptool run. The tested ESP update paths so far are the FTDI and
+  WiFi OTA (T-20261214-02, T-20261215-01..04). Order of preference and
+  reasoning: [[decisions/ADR-006 ESP firmware update paths]].
+- Never leave the ESP's USB-UART (FTDI) attached during a session or when
+  testing the car link: it shares the same UART lines.
+- A flash backup of the ESP contains the WiFi password and the OTA key: never
+  commit or share it.
