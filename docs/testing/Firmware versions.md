@@ -29,7 +29,7 @@ Statuses are cumulative in the order built, host-tested, bench, soak, floor, tra
 |---|---|
 | On the car now | 2.0.27 (`7035b65`, bench build with UART0 mirror, `dev+dirty`) [VERIFIED: `$BOOT` and `$GET` 2026-12-14, T-20261214-01]. Rollback: `fw/2.0.19` |
 | Last stable | 2.0.19 (`e1b8c36`), **STABLE, approved by the owner 2026-12-13**. Reason: the newest version with flashed evidence (bench, soak, floor) and no open regression; it fixes the watchdog resets of 2.0.18 (UMB-44). Open caveat: ToF bus stalls still occur (12 to 22 per hour on the bench, each recovered in about 1.8 s) |
-| Newest built | 2.0.48 (`58986e7`, `feature/zephyr-v4.4`, `FW_VERSION` in `src/version.h` at `87ef82b`) [VERIFIED: source]. Not flashed. Newest flashed: 2.0.27 (bench, 2026-12-14) |
+| Newest built | 2.0.50 (`6848e8b`, `feature/zephyr-v4.4`, `FW_VERSION` in `src/version.h` at `667486d`) [VERIFIED: source]. Not flashed. Newest flashed: 2.0.27 (bench, 2026-12-14) |
 
 ## Versions, newest first
 
@@ -37,6 +37,8 @@ Statuses are cumulative in the order built, host-tested, bench, soak, floor, tra
 
 | FW | Commit(s) | Date | Branch | What changed | Highest status | Tests | Known problems | Flashed |
 |---|---|---|---|---|---|---|---|---|
+| 2.0.50 | `6848e8b` | 2026-12-15 | `feature/zephyr-v4.4` (merged `667486d`) | fix: STOP during sensor recovery stays silent (UMB-71) | `built` | none on hardware |  | N |
+| 2.0.49 | `e77c731` | 2026-12-15 | `fix/umb-71-quiet-repeat-stop` | fix: silent repeated STOP when the car is already idle (UMB-71) | `built` | none on hardware |  | N |
 | 2.0.48 | `58986e7` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: compile bridge-only rx reset state out of race builds | `built` | none on hardware |  | N |
 | 2.0.47 | `d55246e` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: reset wifi_cmd parser exactly at the resume boundary in the RX ring | `built` | none on hardware |  | N |
 | 2.0.46 | `b8bd8c9` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: NAK:mute when no UART log backend can be muted | `built` | none on hardware |  | N |
