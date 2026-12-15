@@ -1316,7 +1316,7 @@ static bool stop_is_active_locked(void)
 	struct car_pid_debug out;
 	car_pid_get_debug(&out);
 	return start_state != CTRL_START_IDLE || monitor_mode || drv_enabled || manual_mode ||
-	       recovery_pending || recovery_active || raw_hold || test_guard_running() ||
+	       raw_hold || test_guard_running() ||
 	       out.esc_us != NEUTRAL_SPEED || out.steer != 0;
 }
 

@@ -802,10 +802,10 @@ static void stop_beeps_only_when_active(void)
 	stop_beep_case("raw_hold", 1);
 	reset();
 	recovery_pending = true;
-	stop_beep_case("recovery_pending", 1);
+	stop_beep_case("recovery_pending", 0); /* recovery runs neutral */
 	reset();
 	recovery_active = true;
-	stop_beep_case("recovery_active", 1);
+	stop_beep_case("recovery_active", 0);
 	reset();
 	esc_us = NEUTRAL_SPEED + 60; /* output not neutral, no mode flag set */
 	stop_beep_case("esc_output", 1);
