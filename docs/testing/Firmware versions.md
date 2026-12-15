@@ -78,6 +78,7 @@ Rule: one row per ESP build that is flashed. Update the row with every flash or 
 
 | ESP | Commit | Date | Built from | Status | Flashed | Notes |
 |---|---|---|---|---|---|---|
+| 1.1.0 | `2999bbe` | 2026-12-15 | `umbreon_zephyr-mono` (detached `2999bbe`), two-OTA table, label `1.1.0 (2999bbe) dev` | `bench`: boots from ota_0, AP up, page 200, WS hello and `#ESPVER` show version and heap (free ~46 KB, min 35.7 KB). `/ota/nonce` → 403 "no OTA_KEY configured" (key not yet set), so OTA not tested | Y (2026-12-15, via FTDI `/dev/ttyUSB1`, full flash + one-time NVS erase 0x9000/0x4000) | first boot looped on `Init NVS error=4365` until the NVS region was erased (old 0x6000 NVS truncated by the new table); backup `umbreon_zephyr-mono/data/bench/2026-12-15-esp-ota-flash/esp_backup_1.0.0.bin` (not in git) |
 | 1.0.0 | `981fdfb` | 2026-12-14 | `umbreon_zephyr-mono` worktree (has `wifi_config.h`), label `1.0.0 (981fdfb) dev` | `bench`: WS hello and `#ESPVER` show the label, web header badge present, AP up after a second reset (the esptool hard reset after write_flash did not bring the AP up) | Y (2026-12-14, via FTDI `/dev/ttyUSB1`) | car bridge verified 2026-12-14 19:20 (T-20261214-03): `$GET` over WS returns full `$CFG`; telemetry streams. The earlier lack of reply was the FTDI attached to the ESP UART |
 | pre-1.0.0 (no version yet) | `dcad330` | 2026-12-14 | `dcad330`, label "pre-1.0.0" | `bench`: AP and new web page verified | Y (2026-12-14, via FTDI) | car bridge (UART link to the car) not yet verified |
 
