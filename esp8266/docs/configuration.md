@@ -101,4 +101,4 @@ Managed via `make menuconfig`. Key defaults in `sdkconfig.defaults`:
 | Log level | ERROR (UART0 is the car link; log output would reach the car) |
 | Flash size | 2 MB |
 | Flash mode | DIO, 40 MHz |
-| Partition table | Single-app |
+| Partition table | Two OTA slots (`CONFIG_PARTITION_TABLE_TWO_OTA`), see [ota.md](ota.md) |

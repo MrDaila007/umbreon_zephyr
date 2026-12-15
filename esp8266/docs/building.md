@@ -56,6 +56,11 @@ Edit `include/wifi_config.h` with your credentials:
 
 > **Note**: `wifi_config.h` is git-ignored. Never commit credentials.
 
+`wifi_config.h` also holds the OTA key (`#define OTA_KEY "..."`). Without a
+real value OTA answers `403` (see [ota.md](ota.md#threat-model)). Set it to a
+long random value, keep the same value in a key file readable only by you or
+in `UMBREON_OTA_KEY`, and do not read, paste or share either file.
+
 ## Build Commands
 
 All commands use the `Makefile` wrapper around `idf.py`:
@@ -100,6 +105,21 @@ SDK boot-loops on it (see [ota.md](ota.md)). If a local `sdkconfig`
 exists from the older single-app build, move it to the Trash so
 `sdkconfig.defaults` is applied again. Later updates: `make ota`. Details in
 [ota.md](ota.md).
+
+### Update over WiFi (after the first flash)
+
+Join the `Umbreon` AP, then:
+
+```bash
+cd esp8266
+UMBREON_OTA_KEY=<key> make ota           # or: make ota OTA_KEY_FILE=<path to key file>
+# optional: OTA_HOST=192.168.4.1 OTA_IMAGE=build/umbreon_esp_web.bin
+```
+
+Watch the update and the rollback state over WebSocket with `#OTASTATE`
+(see [ota.md](ota.md#watching-the-update-otastate)). Do not leave the FTDI
+(USB-UART) attached to the ESP when you want to test the car link: it drives
+the same UART0 lines and the car gets no replies.
 
 ### Monitor
 
@@ -148,7 +168,7 @@ Key settings in `sdkconfig.defaults`:
 | Log level | ERROR | UART0 is the car link; logs must not reach the car |
 | Flash size | 2 MB | Wemos D1 Mini default |
 | Flash mode | DIO | Compatible with most boards |
-| Partition | Single-app | No OTA |
+| Partition table | Two OTA slots | WiFi update (`make ota`), see [ota.md](ota.md); needs a one-time NVS erase on the first flash |
 | UART console | UART0 (GPIO1/3) | `ESP_LOG` output |
 
 To customize:

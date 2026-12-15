@@ -2,7 +2,7 @@
 
 ## Overview
 
-The project uses a three-tier testing strategy. Currently, Tier 1 (host-side unit tests) is fully implemented with 35 tests.
+The project uses a three-tier testing strategy. Tier 1 (host-side tests) is implemented. `make test` runs three suites; on 2026-12-15 (branch `docs/update-2026-12-15`, `87ef82b`) it gave: C suite (Unity, `test/run_all_tests.c`) 117 tests, 0 failures; web UI behaviour (`test/web_ui/test_web_ui.js`, node) 25 of 25 passed; `tools/esp_ota.py` tests (`test/test_esp_ota.py`) 18 tests OK [VERIFIED: command output]. The per-suite tables below cover only the original base64, header, LED and frame suites; OTA state logic is in `test_ota_logic.c`, bridge commands in `test_bridge_cmd.c`, version label in `test_bridge_version*.c`, status formatting in `test_status_format.c`.
 
 ## Running Tests
 
