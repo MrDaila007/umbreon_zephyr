@@ -127,6 +127,7 @@ extern void test_refund_skipped_on_stay_paths_and_exhausted_attempts(void);
 extern void test_ext_reset_with_intent_counts_and_is_not_refunded(void);
 extern void test_intent_marker_rejects_garbage(void);
 extern void test_timeout_restart_loop_reaches_rollback(void);
+extern void test_bridge_otastate_exact(void);
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -264,5 +265,6 @@ int main(void)
     RUN_TEST(test_ext_reset_with_intent_counts_and_is_not_refunded);
     RUN_TEST(test_intent_marker_rejects_garbage);
     RUN_TEST(test_timeout_restart_loop_reaches_rollback);
+    RUN_TEST(test_bridge_otastate_exact);
     return UNITY_END();
 }

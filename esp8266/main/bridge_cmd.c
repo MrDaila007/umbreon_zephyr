@@ -22,6 +22,12 @@ bool bridge_cmd_is_espver(const char *data, uint16_t len)
     return len == 7 && memcmp(data, "#ESPVER", 7) == 0;
 }
 
+bool bridge_cmd_is_otastate(const char *data, uint16_t len)
+{
+    len = trim_line_end(data, len);
+    return len == 9 && memcmp(data, "#OTASTATE", 9) == 0;
+}
+
 uint16_t bridge_cmd_frame(const char *cmd, uint16_t len, char *out, uint16_t cap)
 {
     len = trim_line_end(cmd, len);

@@ -3,6 +3,7 @@
 #include "shared_state.h"
 #include "app_config.h"
 #include "bridge_cmd.h"
+#include "ota_boot.h"
 #include "bridge_version.h"
 #include "status_format.h"
 
@@ -260,6 +261,10 @@ static void ws_server_task(void *arg)
                         } else if (g_ota_active) {
                             /* firmware upload in progress: nothing reaches the car */
                             g_cmd_drops++;
+                        } else if (bridge_cmd_is_otastate(frame_buf, frame_len)) {
+                            char d[WS_ANN_MAX + 16];
+                            ota_boot_diag(d, sizeof(d));
+                            ws_send_text(fd, d, (uint16_t)strlen(d));
                         } else if (bridge_cmd_is_espver(frame_buf, frame_len)) {
                             /* bridge-local query: answer this client only */
                             char ver[WS_HELLO_MAX];
