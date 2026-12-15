@@ -45,7 +45,7 @@
 | Command | Response | Description |
 |---------|----------|-------------|
 | `$START` | `$ACK` then `$STS:RUN` | Start autonomous mode (5 s countdown) |
-| `$STOP` | `$ACK` then `$STS:STOP` | Stop all motors immediately; cancels a running `$TEST` and discards queued `$TEST`/`$START` |
+| `$STOP` | `$ACK` then `$STS:STOP` | Stop all motors immediately; cancels a running `$TEST` and discards queued `$TEST`/`$START`. The STOP beep plays only if something was active or an output was not neutral; a repeated `$STOP` on an idle car is silent but still acked |
 | `$STATUS` | `$STS:RUN`, `$STS:STARTING`, `$STS:MONITOR` or `$STS:STOP` | Query current state (`STARTING` = countdown) |
 
 The 5-second countdown after `$START` allows the operator to place the robot

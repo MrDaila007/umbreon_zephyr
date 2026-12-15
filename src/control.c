@@ -1308,14 +1308,28 @@ bool control_try_begin_test(uint32_t epoch)
 	return ok;
 }
 
+/* Caller holds start_state_mutex. True when stop_locked() would stop or abort
+ * something. A repeated $STOP on a parked car (the ESP bridge re-asserts it
+ * about once a second during OTA) must stay silent (UMB-71). */
+static bool stop_is_active_locked(void)
+{
+	struct car_pid_debug out;
+	car_pid_get_debug(&out);
+	return start_state != CTRL_START_IDLE || monitor_mode || drv_enabled || manual_mode ||
+	       recovery_pending || recovery_active || raw_hold || test_guard_running() ||
+	       out.esc_us != NEUTRAL_SPEED || out.steer != 0;
+}
+
 void control_cmd_stop(const char *src)
 {
 	k_mutex_lock(&start_state_mutex, K_FOREVER);
+	bool was_active = stop_is_active_locked();
 	stop_locked(src);
 	k_mutex_unlock(&start_state_mutex);
 	dbg_ev("STOP", "src=%s", src);
 	display_notify_run_state(false);
-	buzzer_play(BUZZER_STOP);
+	if (was_active)
+		buzzer_play(BUZZER_STOP);
 	wifi_cmd_send("$ACK\n");
 	wifi_cmd_send("$STS:STOP\n");
 }
