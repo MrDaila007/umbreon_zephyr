@@ -234,9 +234,10 @@ void display_notify_test_state(bool v)
 {
 	display_test = v;
 }
+static _Atomic int stop_beeps, other_beeps;
 void buzzer_play(enum buzzer_event e)
 {
-	ARG_UNUSED(e);
+	atomic_fetch_add(e == BUZZER_STOP ? &stop_beeps : &other_beeps, 1);
 }
 int failsafe_wdt_start(void)
 {
@@ -749,6 +750,77 @@ static void flash_lock_refuses_motion(void)
 	reset();
 }
 
+/* UMB-71: STOP beeps only when it stopped or aborted something. The ack and
+ * $STS:STOP are always sent (host tools and the ESP bridge rely on them). */
+static void stop_beep_case(const char *name, int expect_beeps)
+{
+	clear_log();
+	stop_beeps = 0;
+	control_cmd_stop("wifi");
+	if (stop_beeps != expect_beeps || !logged("$ACK\n") || !logged("$STS:STOP\n")) {
+		fprintf(stderr, "stop beep case %s: beeps=%d want %d\n", name, stop_beeps,
+			expect_beeps);
+		abort();
+	}
+	/* STOP does not end a recovery (the recovery owner does); clear it so the
+	 * repeat sees an idle car. */
+	recovery_pending = recovery_active = false;
+	/* A repeat right after the first is silent, with ack and status. */
+	clear_log();
+	stop_beeps = 0;
+	control_cmd_stop("wifi");
+	assert(stop_beeps == 0 && logged("$ACK\n") && logged("$STS:STOP\n"));
+	assert(esc_us == NEUTRAL_SPEED && steer_out == 0);
+}
+
+static void stop_beeps_only_when_active(void)
+{
+	reset();
+	stop_beep_case("idle", 0);
+
+	assert(control_request_start()); /* countdown */
+	stop_beep_case("countdown", 1);
+	reset();
+	start_state = CTRL_START_RUNNING;
+	stop_beep_case("run", 1);
+	reset();
+	assert(test_guard_begin(test_guard_epoch()));
+	stop_beep_case("test", 1);
+	(void)test_guard_end();
+	reset();
+	control_cmd_monitor();
+	assert(control_is_monitor());
+	stop_beep_case("monitor", 1);
+	reset();
+	assert(control_set_drv_enabled(true));
+	stop_beep_case("drv", 1);
+	reset();
+	assert(control_set_drv_enabled(true) && control_set_manual(0, 1.0f));
+	stop_beep_case("manual", 1);
+	reset();
+	assert(control_bench_esc(1600));
+	stop_beep_case("raw_hold", 1);
+	reset();
+	recovery_pending = true;
+	stop_beep_case("recovery_pending", 0); /* recovery runs neutral */
+	reset();
+	recovery_active = true;
+	stop_beep_case("recovery_active", 0);
+	reset();
+	esc_us = NEUTRAL_SPEED + 60; /* output not neutral, no mode flag set */
+	stop_beep_case("esc_output", 1);
+	reset();
+	steer_out = 200;
+	stop_beep_case("servo_output", 1);
+
+	/* Flash-locked: outputs neutral, nothing active, so STOP is silent. */
+	reset();
+	assert(control_try_flash_lock());
+	stop_beep_case("flash_lock", 0);
+	control_flash_unlock();
+	reset();
+}
+
 int main(void)
 {
 	refuse_actuators_before_control_init();
@@ -760,6 +832,7 @@ int main(void)
 	busy_and_names();
 	refuse_modes_during_test();
 	flash_lock_refuses_motion();
+	stop_beeps_only_when_active();
 	stop_from_other_thread();
 	assert(queued_start_ran);
 	puts("PASS production $TEST guard: actuators and recovery refused before control_init, "
