@@ -1,4 +1,7 @@
+# Zephyr west build trees (race, bench, USB, etc.)
 build/
+build-*/
+
 __pycache__/
 *.pyc
 *.o
@@ -6,8 +9,46 @@ __pycache__/
 *.bin
 *.hex
 *.map
+*.uf2
 
 # Host test binaries
 tests/test_unit
 tests/test_maneuver
+tests/test_timescale
 tz_web_stall_param.md
+
+# u8g2 source (cloned separately — not tracked in this repo)
+modules/u8g2/
+modules/u8g2
+.claude/
+.vscode/
+docs/superpowers/
+
+# Production translation-unit host tests
+tests/test_settings
+tests/test_sensors
+tests/test_sensing
+tests/test_wifi_status
+tests/test_debug_trace
+tests/test_blackbox
+tests/test_failsafe
+tests/test_tests_guard
+tests/test_fault_inject
+tests/test_fault_inject_off
+tests/test_line_rx
+tests/test_esp_ctl
+tests/test_bridge_ring
+tests/test_wifi_cmd
+tests/test_wifi_cmd_off
+tests/test_settings_table
+tests/test_car_pid
+tests/test_car_pid_off
+tests/test_vl53_driver
+
+# Knowledge base (kb-orchestrated-dev)
+.superpowers/
+docs/.obsidian/workspace*.json
+docs/.obsidian/cache
+
+# graphify knowledge graph: generated locally, rebuild with /graphify
+graphify-out/

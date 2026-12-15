@@ -1,0 +1,272 @@
+/* Single source of truth for every $SET/$GET car setting.
+ *
+ * Consumers:
+ *   - car firmware (src/settings_validation.c, src/settings_menu.c, src/wifi_cmd.c):
+ *     validation ranges, defaults, the $CFG reply and the OLED settings menu,
+ *     expanded with X-macros (define the macros, then #include this file);
+ *   - tools/gen_settings.py: generates the ESP8266 web UI parameter table
+ *     (esp8266/main/web_ui.cpp) and the settings table in docs/wifi-protocol.md.
+ *     Run `python3 tools/gen_settings.py` after editing this file; the host
+ *     tests and CI run it with --check and fail when the outputs are stale.
+ *
+ * SETTINGS_GROUP_BEGIN(id, "menu name", "web icon") ... SETTINGS_GROUP_END(id)
+ *   OLED menu / web UI group; parameters inside stay contiguous.
+ * SETTINGS_PARAM(KEY, field, TYPE, lo, hi, default, step, step_fast, scale,
+ *                "oled label", "web label", "unit", "doc (en)", "tooltip (ru)")
+ *   KEY      wire key in $SET/$CFG
+ *   field    member of struct car_settings
+ *   TYPE     INT (int), FLOAT (float), BOOL (bool), U8 (uint8_t enum)
+ *   lo, hi   accepted range (inclusive), wire units
+ *   default  factory value, wire units
+ *   step, step_fast, scale
+ *            OLED encoder steps in display units; display = wire * scale
+ *   strings  OLED label (≤ 10 chars), web label, unit, docs text, web tooltip
+ *
+ * Rules: numeric literals only (no macros, no f suffix) so the generator can
+ * read them; strings are plain C literals without concatenation. Sensor
+ * distances are in cm×10, the same as $SNS. */
+
+#ifndef SETTINGS_GROUP_BEGIN
+#define SETTINGS_GROUP_BEGIN(id, name, icon)
+#endif
+#ifndef SETTINGS_GROUP_END
+#define SETTINGS_GROUP_END(id)
+#endif
+#ifndef SETTINGS_PARAM
+#error "define SETTINGS_PARAM before including settings_params.def"
+#endif
+
+SETTINGS_GROUP_BEGIN(OBSTACLES, "Obstacles", "⚠")
+SETTINGS_PARAM(FOD, front_obstacle_dist, INT, 10, 2000, 800, 10, 100, 1,
+	"Front Obs", "Front Obstacle", "cm×10",
+	"Front obstacle threshold; selects blocked speed/steering when a front sensor is closer",
+	"Расстояние до препятствия спереди (см×10). Порог для экстренного разворота.")
+SETTINGS_PARAM(SOD, side_open_dist, INT, 10, 2000, 600, 10, 100, 1,
+	"Side Open", "Side Open", "cm×10",
+	"Side-open threshold; if both sides are open, wall-follow bias is used",
+	"Минимальное расстояние сбоку для оценки \"путь открыт\" (см×10).")
+SETTINGS_PARAM(ACD, all_close_dist, INT, 10, 2000, 400, 10, 100, 1,
+	"All Close", "All Close", "cm×10",
+	"All-close threshold; if all sensors are close, wall-follow bias is used",
+	"Если все датчики ближе этого значения — путь полностью закрыт (см×10).")
+SETTINGS_PARAM(CFD, close_front_dist, INT, 10, 2000, 200, 10, 100, 1,
+	"Close Frt", "Close Front", "cm×10",
+	"Close-front threshold used by stuck detection",
+	"Близкое препятствие прямо — аварийный порог (см×10).")
+SETTINGS_GROUP_END(OBSTACLES)
+
+SETTINGS_GROUP_BEGIN(PID, "PID", "⚙")
+/* PID from $TEST:pidtune logs (2026-03-26): runs 2–3 where best=1 had real τ;
+ * PI rows averaged (66.21/264.86 and 66.64/222.13); KD from run-3 IMC (4.16).
+ * Skipped run-1 best=2 (τ floor 0.05 s → unrealistic KI). Re-tune after hardware change. */
+SETTINGS_PARAM(KP, pid_kp, FLOAT, 0, 5000, 66.4, 0.1, 1, 1,
+	"PID Kp", "PID Kp", "",
+	"PID proportional gain",
+	"Пропорциональный коэффициент PID регулятора скорости.")
+SETTINGS_PARAM(KI, pid_ki, FLOAT, 0, 10000, 243.5, 0.5, 5, 1,
+	"PID Ki", "PID Ki", "",
+	"PID integral gain",
+	"Интегральный коэффициент PID регулятора скорости.")
+SETTINGS_PARAM(KD, pid_kd, FLOAT, 0, 2000, 4.16, 0.05, 0.5, 1,
+	"PID Kd", "PID Kd", "",
+	"PID derivative gain",
+	"Дифференциальный коэффициент PID регулятора скорости.")
+SETTINGS_GROUP_END(PID)
+
+SETTINGS_GROUP_BEGIN(SPEED_ESC, "Speed/ESC", "⏱")
+SETTINGS_PARAM(MSP, min_speed, INT, 1500, 2000, 1535, 5, 20, 1,
+	"Min Spd", "Min Spd µs", "µs",
+	"Minimum forward ESC pulse; PID feedforward floor / motor dead-zone compensation",
+	"Минимальная команда ESC для движения вперёд (µs).")
+SETTINGS_PARAM(XSP, max_speed, INT, 1500, 2000, 1600, 5, 20, 1,
+	"Max Spd", "Max Spd µs", "µs",
+	"Maximum forward ESC pulse; final PID output clamp",
+	"Максимальная команда ESC вперёд (µs).")
+SETTINGS_PARAM(BSP, min_bspeed, INT, 1000, 1500, 1460, 5, 20, 1,
+	"Min Bck", "Min Rev µs", "µs",
+	"Reverse ESC pulse used by direct `car_write_speed(-x)` mapping endpoint",
+	"Минимальная команда ESC для заднего хода (µs).")
+SETTINGS_PARAM(KOP, kick_pct, FLOAT, 0, 80, 25.0, 0.5, 2, 1,
+	"Kick %", "Kick %", "%",
+	"Start-kick strength; percent of forward ESC span `(XSP - 1500)`",
+	"Стартовый буст: добавочный % от диапазона ESC на время KOM.")
+SETTINGS_PARAM(KOM, kick_ms, INT, 0, 5000, 400, 10, 50, 1,
+	"Kick ms", "Kick ms", "ms",
+	"Start-kick duration after forward command from rest",
+	"Длительность стартового буста (мс).")
+SETTINGS_PARAM(CKU, corner_kick_us, INT, 0, 120, 30, 1, 5, 1,
+	"Crn Kick", "Corner Kick µs", "µs",
+	"Extra launch ESC microseconds at full steering lock while speed is below ~0.12 m/s",
+	"Добавка к импульсу ESC при старте с колёсами до упора, пока скорость ниже ~0.12 м/с (µs).")
+SETTINGS_GROUP_END(SPEED_ESC)
+
+SETTINGS_GROUP_BEGIN(STEERING, "Steering", "⇄")
+SETTINGS_PARAM(MNP, min_point, INT, 0, 180, 60, 1, 5, 1,
+	"Srv Min", "Min Steer", "°",
+	"Servo angle at full left command",
+	"Минимальный угол сервы (°). Полный поворот влево.")
+SETTINGS_PARAM(XNP, max_point, INT, 0, 180, 120, 1, 5, 1,
+	"Srv Max", "Max Steer", "°",
+	"Servo angle at full right command",
+	"Максимальный угол сервы (°). Полный поворот вправо.")
+SETTINGS_PARAM(NTP, neutral_point, INT, 0, 180, 90, 1, 5, 1,
+	"Srv Neu", "Neutral", "°",
+	"Servo neutral angle",
+	"Нейтральное положение сервы (°). Прямолинейное движение.")
+SETTINGS_GROUP_END(STEERING)
+
+SETTINGS_GROUP_BEGIN(TACHOMETER, "Tachometer", "☸")
+SETTINGS_PARAM(ENH, encoder_holes, INT, 1, 2000, 2, 1, 10, 1,
+	"Enc Holes", "Enc Holes", "count",
+	"Encoder holes (magnets) per wheel revolution",
+	"Количество импульсов на один оборот колеса (магниты/дырки).")
+SETTINGS_PARAM(WDM, wheel_diam_m, FLOAT, 0.01, 1, 0.060, 1, 10, 1000,
+	"Wheel mm", "Wheel Diam", "m",
+	"Wheel diameter used for speed/distance from tachometer",
+	"Диаметр колеса (м). Используется для расчёта скорости в м/с.")
+SETTINGS_PARAM(TGF, tach_glitch_filter_us, INT, 1, 500, 500, 1, 10, 1,
+	"Tach Flt", "Glitch µs", "µs",
+	"Tachometer glitch reject threshold",
+	"Фильтр помех тахометра: импульсы короче этого значения игнорируются (µs).")
+SETTINGS_GROUP_END(TACHOMETER)
+
+SETTINGS_GROUP_BEGIN(CONTROL, "Control", "⏲")
+SETTINGS_PARAM(LMS, loop_ms, INT, 10, 1000, 40, 5, 10, 1,
+	"Loop ms", "Loop ms", "ms",
+	"Control loop period",
+	"Период главного цикла управления (мс).")
+/* Cruise targets (m/s): safe bench/track defaults, not race pace */
+SETTINGS_PARAM(SPD1, spd_clear, FLOAT, 0, 5, 0.48, 0.1, 0.5, 1,
+	"Spd Clr", "Spd Clear", "m/s",
+	"Target speed when path ahead is clear",
+	"Целевая скорость при открытом пути (м/с).")
+SETTINGS_PARAM(SPD2, spd_blocked, FLOAT, 0, 5, 0.32, 0.1, 0.5, 1,
+	"Spd Blk", "Spd Block", "m/s",
+	"Target speed when front obstacle logic selects blocked/slow mode",
+	"Целевая скорость при заблокированном пути (м/с).")
+SETTINGS_PARAM(SLW, spd_slew, FLOAT, 0, 20, 0.85, 0.05, 0.2, 1,
+	"Spd Slew", "Spd Slew", "m/s²",
+	"PID setpoint slew limit; `0` disables smoothing",
+	"Максимальная скорость нарастания уставки скорости (м/с²). 0 = мгновенно.")
+SETTINGS_PARAM(COE1, coe_clear, FLOAT, 0, 5, 0.28, 0.05, 0.1, 1,
+	"Coe Clr", "Coef Clear", "",
+	"Steering coefficient when path is clear",
+	"Коэффициент рулевого управления при открытом пути.")
+SETTINGS_PARAM(COE2, coe_blocked, FLOAT, 0, 5, 0.65, 0.05, 0.1, 1,
+	"Coe Blk", "Coef Block", "",
+	"Steering coefficient when front is blocked",
+	"Коэффициент рулевого управления при заблокированном пути.")
+SETTINGS_GROUP_END(CONTROL)
+
+SETTINGS_GROUP_BEGIN(NAVIGATION, "Navigation", "⌖")
+SETTINGS_PARAM(WDD, wrong_dir_deg, FLOAT, 1, 360, 120.0, 5, 20, 1,
+	"Wrong Dir", "Wrong Dir", "°",
+	"Wrong-direction heading threshold before long recovery maneuver",
+	"Угол отклонения для детектирования неверного направления (°).")
+SETTINGS_PARAM(RCW, race_cw, BOOL, 0, 1, 1, 1, 1, 1,
+	"Race CW", "Race CW", "",
+	"Race direction flag: `1` clockwise, `0` counter-clockwise",
+	"Направление трассы: включено = по часовой стрелке.")
+SETTINGS_PARAM(STK, stuck_thresh, INT, 0, 10000, 320, 10, 100, 1,
+	"Stuck Thr", "Stuck Thr", "ms",
+	"Time the front stays blocked before the short reverse escape (ms, independent of `LMS`)",
+	"Время блокировки спереди до манёвра выезда назад (мс, не зависит от LMS).")
+SETTINGS_PARAM(STL, stall_thresh, INT, 0, 20000, 2000, 10, 100, 1,
+	"Stall Thr", "Stall Thr", "ms",
+	"Time the car stays below 0.1 m/s while a speed is commanded before the stall escape (ms, independent of `LMS`; `0` disables)",
+	"Время почти нулевой скорости при заданной скорости до манёвра разблокировки (мс, не зависит от LMS; 0 = выкл).")
+SETTINGS_PARAM(WDT, wrong_detect_mode, U8, 0, 1, 0, 1, 1, 1,
+	"Det Mode", "Wrong Detect", "enum",
+	"Wrong-direction detection source: `0` IMU heading (integrated yaw, threshold `WDD`), `1` side-sensor balance (threshold `WST`)",
+	"Источник детекции неверного направления: 0 = IMU (угол WDD), 1 = баланс боковых датчиков (порог WST).")
+SETTINGS_PARAM(WMT, wrong_maneuver_mode, U8, 0, 1, 0, 1, 1, 1,
+	"Mnv Mode", "Wrong Maneuver", "enum",
+	"Wrong-direction maneuver: `0` long reverse (`LBM`/`LDM`/`LFS`/`LFM`), `1` burst turn (`BSM`/`BPS`/`BFS`/`BFM`)",
+	"Манёвр при неверном направлении: 0 = длинный задний ход (LBM/LDM/LFS/LFM), 1 = бёрст-разворот (BSM/BPS/BFS/BFM).")
+SETTINGS_PARAM(WST, wrong_sensor_thresh, FLOAT, -10000, 10000, -20.0, 1, 5, 1,
+	"Sens Thr", "Sensor Thr", "",
+	"Side-sensor wrong-direction threshold (`WDT=1`); compared with the accumulated left/right balance, sign follows `RCW`",
+	"Порог баланса боковых датчиков для детекции неверного направления (при WDT=1). Знак зависит от RCW.")
+SETTINGS_GROUP_END(NAVIGATION)
+
+SETTINGS_GROUP_BEGIN(MANEUVER, "Maneuver", "↺")
+SETTINGS_PARAM(RBC, reverse_brake_cmd, INT, -1000, 0, -250, 5, 20, 1,
+	"Rev Brk", "Rev Brk Cmd", "speed cmd",
+	"Reverse brake command for ESC brake phase",
+	"ESC-команда торможения перед реверсом (сырая команда скорости).")
+SETTINGS_PARAM(RDC, reverse_drive_cmd, INT, -1000, 0, -380, 5, 20, 1,
+	"Rev Drv", "Rev Drv Cmd", "speed cmd",
+	"Reverse drive command after brake-neutral phase",
+	"ESC-команда заднего хода при коротком манёвре (сырая команда скорости).")
+SETTINGS_PARAM(RBM, reverse_brake_ms, INT, 0, 5000, 650, 10, 100, 1,
+	"Brk ms", "Rev Brk ms", "ms",
+	"Reverse brake phase duration",
+	"Время подачи тормозного импульса ESC перед задним ходом (мс).")
+SETTINGS_PARAM(RDM, reverse_drive_ms, INT, 0, 5000, 2600, 10, 100, 1,
+	"Drv ms", "Rev Drv ms", "ms",
+	"Short reverse drive phase timeout",
+	"Длительность заднего хода при коротком манёвре (мс).")
+SETTINGS_PARAM(LBM, long_reverse_brake_ms, INT, 0, 5000, 1100, 10, 100, 1,
+	"LBrk ms", "Long Brk ms", "ms",
+	"Long/wrong-direction reverse brake phase duration",
+	"Время торможения перед задним ходом в длинном манёвре (мс).")
+SETTINGS_PARAM(LDM, long_reverse_drive_ms, INT, 0, 5000, 2400, 10, 100, 1,
+	"LDrv ms", "Long Drv ms", "ms",
+	"Long/wrong-direction reverse drive phase timeout",
+	"Длительность заднего хода в длинном манёвре (мс).")
+SETTINGS_PARAM(LFS, long_forward_speed_cap, FLOAT, 0, 2, 0.18, 0.01, 0.05, 1,
+	"Long Fwd", "Long Fwd Spd", "m/s",
+	"Long/wrong-direction final forward speed cap; actual target is `min(SPD2, LFS)`",
+	"Ограничение скорости при движении вперёд в длинном манёвре (м/с).")
+SETTINGS_PARAM(LFM, long_forward_ms, INT, 0, 5000, 550, 10, 100, 1,
+	"LFwd ms", "Long Fwd ms", "ms",
+	"Long/wrong-direction final forward phase duration",
+	"Длительность движения вперёд в длинном манёвре (мс).")
+SETTINGS_PARAM(BSM, burst_stop_ms, INT, 0, 5000, 100, 10, 50, 1,
+	"Burst Stp", "Burst Stop ms", "ms",
+	"Burst maneuver: stop phase duration",
+	"Бёрст-манёвр: длительность остановки (мс).")
+SETTINGS_PARAM(BPS, burst_pre_steer_ms, INT, 0, 5000, 20, 5, 20, 1,
+	"Burst Str", "Burst Steer ms", "ms",
+	"Burst maneuver: full-lock pre-steer duration before driving",
+	"Бёрст-манёвр: поворот колёс до упора перед движением (мс).")
+SETTINGS_PARAM(BFS, burst_forward_speed, FLOAT, 0, 5, 2.5, 0.1, 0.5, 1,
+	"Burst Spd", "Burst Spd", "m/s",
+	"Burst maneuver: forward speed",
+	"Бёрст-манёвр: скорость движения вперёд (м/с).")
+SETTINGS_PARAM(BFM, burst_forward_ms, INT, 0, 5000, 900, 10, 100, 1,
+	"Burst ms", "Burst Fwd ms", "ms",
+	"Burst maneuver: forward phase duration",
+	"Бёрст-манёвр: длительность движения вперёд (мс).")
+SETTINGS_GROUP_END(MANEUVER)
+
+SETTINGS_GROUP_BEGIN(HARDWARE, "Hardware", "☑")
+SETTINGS_PARAM(IMR, imu_rotate, BOOL, 0, 1, 1, 1, 1, 1,
+	"IMU Rot", "IMU Rot", "",
+	"IMU rotate flag used by navigation orientation",
+	"Повернуть IMU на 180°. Включить если гироскоп установлен перевёрнуто.")
+SETTINGS_PARAM(SVR, servo_reverse, BOOL, 0, 1, 0, 1, 1, 1,
+	"Srv Rev", "Srv Rev", "",
+	"Reverse servo command direction",
+	"Инвертировать направление сервы.")
+SETTINGS_PARAM(CAL, calibrated, BOOL, 0, 1, 0, 1, 1, 1,
+	"Calibr.", "Calibrated", "",
+	"ESC calibrated flag",
+	"Флаг калибровки ESC. Установить после процедуры калибровки.")
+SETTINGS_PARAM(BEN, bat_enabled, BOOL, 0, 1, 0, 1, 1, 1,
+	"Bat En", "Bat Monitor", "",
+	"Battery monitoring enabled flag",
+	"Включить мониторинг напряжения аккумулятора.")
+SETTINGS_PARAM(BML, bat_multiplier, FLOAT, 0.1, 20, 4.85, 0.1, 0.5, 1,
+	"Bat Mult", "Bat Mult", "",
+	"Battery voltage multiplier for ADC divider calibration",
+	"Множитель для пересчёта АЦП в вольты. Зависит от делителя напряжения.")
+SETTINGS_PARAM(BLV, bat_low, FLOAT, 0.1, 20, 6.0, 0.1, 0.5, 1,
+	"Bat Low V", "Bat Low V", "V",
+	"Battery low voltage threshold",
+	"Порог низкого заряда аккумулятора (В). При достижении — предупреждение.")
+SETTINGS_GROUP_END(HARDWARE)
+
+#undef SETTINGS_GROUP_BEGIN
+#undef SETTINGS_GROUP_END
+#undef SETTINGS_PARAM

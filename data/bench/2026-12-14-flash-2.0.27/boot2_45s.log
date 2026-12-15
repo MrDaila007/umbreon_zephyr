@@ -1,0 +1,30 @@
+*** Booting Zephyr OS build v4.4.0 ***
+
+==============================
+  Umbreon Zephyr v2.0.27 (7035b65) dev
+==============================
+[00:00:00.002,000] [0m<inf> fs_nvs: 16 Sectors of 4096 bytes[0m
+[00:00:00.002,000] [0m<inf> fs_nvs: alloc wra: 0, ee0[0m
+[00:00:00.002,000] [0m<inf> fs_nvs: data wra: 0, c55[0m
+[00:00:00.002,000] [0m<inf> settings: NVS ready (16 sectors)[0m
+[00:00:00.003,000] [0m<inf> settings: Settings migrated: STK/STL ticks -> ms[0m
+[00:00:00.003,000] [0m<inf> settings: Settings loaded from NVS[0m
+[00:00:00.003,000] [0m<inf> car: Car PWM init done (servo GP10, ESC GP11)[0m
+[00:00:00.003,000] [0m<inf> tachometer: Tachometer init (GP13, Hall sensor, 2 magnets/rev)[0m
+[00:00:00.003,000] [0m<inf> sensors: I2C1 VL53 bus configured to 400000 Hz (requested 400000 Hz)[0m
+[00:00:00.003,000] [0m<inf> sensors: I2C1 bus recovery OK[0m
+[00:00:00.003,000] [0m<inf> sensors: VL53L0X: 6/6 online[0m
+[00:00:01.459,000] [0m<inf> sensors: VL53L0X: 6/6 continuous mode[0m
+[00:00:01.459,000] [0m<inf> imu: MPU-6050 init OK[0m
+[00:00:01.459,000] [0m<inf> imu: IMU: calibrating gyro bias (~1s, keep still)...[0m
+[00:00:02.659,000] [0m<inf> imu: IMU: bias = 1.218 deg/s (200 samples)[0m
+[00:00:02.659,000] [0m<inf> battery: Battery ADC init (GP26, ch0)[0m
+[00:00:02.659,000] [0m<inf> buzzer: Buzzer init OK (GP18)[0m
+[00:00:02.659,000] [0m<inf> wifi_cmd: WiFi CMD init (UART1 GP4/GP5 + UART0 debug)[0m
+[00:00:02.659,000] [0m<inf> encoder: Encoder init OK (CLK=GP22, DT=GP12, SW=GP19)[0m
+[00:00:02.660,000] [0m<inf> wifi_cmd: WiFi command thread started[0m
+[00:00:03.470,000] [0m<inf> display_hal: u8g2 HAL init OK (SSD1306 128x64, I2C0 addr=0x3C)[0m
+[00:00:03.470,000] [0m<inf> display: Display thread ready display=1[0m
+[00:00:06.573,000] [0m<inf> control: Control thread created[0m
+[00:00:06.573,000] [0m<inf> control: Control thread started (period=80 ms)[0m
+[00:00:06.573,000] [0m<inf> failsafe: Watchdog 500 ms, fed by control thread only[0m

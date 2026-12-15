@@ -1,0 +1,261 @@
+/*
+ * Shared devicetree for the Umbreon roborace car on RP2350A.
+ * Included by the Pico 2 and Pico 2W board overlays. Car pins match;
+ * the Pico 2W radio pins (GP23, GP24, GP25, GP29) are not used here.
+ *
+ * Pin assignment:
+ *   I2C0  GP0/GP1  400kHz — MPU-6050 (0x68) + SSD1306 OLED (0x3C)
+ *   I2C1  GP2/GP3  100kHz — 6× VL53L0X (0x30–0x35)
+ *   UART0 GP16/GP17 115200 — Debug console
+ *   UART1 GP4/GP5   115200 — WiFi bridge (ESP8266)
+ *   PWM   GP10 (slice 5A) — Steering servo
+ *   PWM   GP11 (slice 5B) — Motor ESC
+ *   GPIO  GP13 — Tachometer interrupt (RISING)
+ *   GPIO  GP18 — Piezo buzzer
+ *   ADC   GP26 (ch0) — Battery voltage
+ *   GPIO  GP6,7,8,9,14,15 — VL53L0X XSHUT pins
+ *   GPIO  GP20 — optional ESP8266 RST,  GP21 — optional ESP8266 D3/GPIO0
+ *         (open-drain, see zephyr,user below and docs/esp-flash-via-rp.md)
+ */
+
+#include <zephyr/dt-bindings/pwm/pwm.h>
+#include <zephyr/dt-bindings/i2c/i2c.h>
+
+/ {
+	chosen {
+		zephyr,console = &uart0;
+		zephyr,shell-uart = &uart0;
+		zephyr,flash-controller = &qmi;
+	};
+
+	pwmleds {
+		compatible = "pwm-leds";
+		servo: servo_pwm {
+			pwms = <&pwm 10 20000000 PWM_POLARITY_NORMAL>;
+		};
+		esc: esc_pwm {
+			pwms = <&pwm 11 20000000 PWM_POLARITY_NORMAL>;
+		};
+	};
+
+	tachometer {
+		compatible = "gpio-keys";
+		tach_pin: tach {
+			gpios = <&gpio0 13 GPIO_ACTIVE_HIGH>;
+			label = "Tachometer";
+		};
+	};
+
+
+	encoder {
+		compatible = "gpio-keys";
+		enc_a: enc_clk {
+			gpios = <&gpio0 22 0>;
+			label = "Encoder CLK";
+		};
+		enc_b: enc_dt {
+			gpios = <&gpio0 12 0>;
+			label = "Encoder DT";
+		};
+		enc_sw: enc_btn {
+			gpios = <&gpio0 19 GPIO_ACTIVE_LOW>;
+			label = "Encoder Button";
+		};
+	};
+
+	/* Optional wires to the ESP8266 (Wemos D1 Mini) so the RP2350 can reset
+	 * it and put it into the ROM serial bootloader (src/esp_ctl.c).
+	 * Open-drain emulation: logical 1 (active) drives the pad LOW, logical 0
+	 * releases it (input, input buffer off, no pull-up/pull-down). The pads
+	 * are never driven HIGH; the D1 Mini's own pull-ups hold RST and GPIO0
+	 * high. With the wires absent nothing changes. */
+	zephyr,user {
+		esp-rst-gpios = <&gpio0 20 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
+		esp-boot-gpios = <&gpio0 21 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
+	};
+
+	buzzer {
+		compatible = "gpio-leds";
+		buzzer_pin: buzzer {
+			gpios = <&gpio0 18 GPIO_ACTIVE_HIGH>;
+			label = "Piezo buzzer";
+		};
+	};
+};
+
+/* ─── Pinctrl overrides ──────────────────────────────────────────────────── */
+
+/* Override I2C0 pins: GP0 (SDA), GP1 (SCL) — for MPU-6050 */
+&i2c0_default {
+	group1 {
+		pinmux = <I2C0_SDA_P0>, <I2C0_SCL_P1>;
+		input-enable;
+		input-schmitt-enable;
+	};
+};
+
+/* Override I2C1 pins: GP2 (SDA), GP3 (SCL) — for VL53L0X */
+&i2c1_default {
+	group1 {
+		pinmux = <I2C1_SDA_P2>, <I2C1_SCL_P3>;
+		input-enable;
+		input-schmitt-enable;
+	};
+};
+
+/* UART0 pins: GP16 (TX), GP17 (RX) — debug console */
+&uart0_default {
+	group1 {
+		pinmux = <UART0_TX_P16>;
+	};
+	group2 {
+		pinmux = <UART0_RX_P17>;
+		input-enable;
+	};
+};
+
+/* UART1 pins: GP4 (TX), GP5 (RX) — WiFi bridge (ESP8266) */
+&pinctrl {
+	uart1_default: uart1_default {
+		group1 {
+			pinmux = <UART1_TX_P4>;
+		};
+		group2 {
+			pinmux = <UART1_RX_P5>;
+			input-enable;
+		};
+	};
+};
+
+/* New pinctrl group for PWM slice 5 (servo + ESC) */
+&pinctrl {
+	pwm_ch5ab_default: pwm_ch5ab_default {
+		group1 {
+			pinmux = <PWM_5A_P10>, <PWM_5B_P11>;
+		};
+	};
+};
+
+/* ─── I2C0: MPU-6050 (0x68) + SSD1306 OLED (0x3C) ───────────────────────── */
+&i2c0 {
+	status = "okay";
+	clock-frequency = <I2C_BITRATE_FAST>;
+
+	mpu6050: mpu6050@68 {
+		compatible = "invensense,mpu6050";
+		reg = <0x68>;
+		gyro-fs = <500>;
+		status = "okay";
+	};
+
+	/* SSD1306 node disabled — u8g2 communicates directly via I2C, bypassing
+	 * the Zephyr display subsystem. I2C address 0x3C is still used by u8g2
+	 * HAL callbacks. Do not re-enable without removing CONFIG_U8G2=y. */
+	ssd1306: ssd1306@3c {
+		compatible = "solomon,ssd1306";
+		reg = <0x3c>;
+		width = <128>;
+		height = <64>;
+		segment-offset = <0>;
+		page-offset = <0>;
+		display-offset = <0>;
+		multiplex-ratio = <63>;
+		segment-remap;
+		com-invdir;
+		prechargep = <0x22>;
+		ready-time-ms = <200>;
+		status = "disabled";
+	};
+};
+
+/* ─── I2C1: 6× VL53L0X ToF sensors ──────────────────────────────────────── */
+&i2c1 {
+	status = "okay";
+	clock-frequency = <I2C_BITRATE_STANDARD>;
+
+	vl53l0x_0: vl53l0x@30 {
+		compatible = "st,vl53l0x";
+		reg = <0x30>;
+		xshut-gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
+		status = "okay";
+	};
+	vl53l0x_1: vl53l0x@31 {
+		compatible = "st,vl53l0x";
+		reg = <0x31>;
+		xshut-gpios = <&gpio0 7 GPIO_ACTIVE_LOW>;
+		status = "okay";
+	};
+	vl53l0x_2: vl53l0x@32 {
+		compatible = "st,vl53l0x";
+		reg = <0x32>;
+		xshut-gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
+		status = "okay";
+	};
+	vl53l0x_3: vl53l0x@33 {
+		compatible = "st,vl53l0x";
+		reg = <0x33>;
+		xshut-gpios = <&gpio0 9 GPIO_ACTIVE_LOW>;
+		status = "okay";
+	};
+	vl53l0x_4: vl53l0x@34 {
+		compatible = "st,vl53l0x";
+		reg = <0x34>;
+		xshut-gpios = <&gpio0 14 GPIO_ACTIVE_LOW>;
+		status = "okay";
+	};
+	vl53l0x_5: vl53l0x@35 {
+		compatible = "st,vl53l0x";
+		reg = <0x35>;
+		xshut-gpios = <&gpio0 15 GPIO_ACTIVE_LOW>;
+		status = "okay";
+	};
+};
+
+/* ─── UART0: Debug console (GP16 TX, GP17 RX) ────────────────────────────── */
+&uart0 {
+	status = "okay";
+	current-speed = <115200>;
+};
+
+/* ─── UART1: WiFi bridge (GP4 TX, GP5 RX) ────────────────────────────────── */
+&uart1 {
+	status = "okay";
+	current-speed = <115200>;
+	pinctrl-0 = <&uart1_default>;
+	pinctrl-names = "default";
+};
+
+/* ─── PWM: Servo (GP10) + ESC (GP11) ─────────────────────────────────────── */
+&pwm {
+	status = "okay";
+	pinctrl-0 = <&pwm_ch5ab_default>;
+	pinctrl-names = "default";
+};
+
+/* ─── Flash partitions: add NVS storage ──────────────────────────────────── */
+&flash0 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* Override code_partition to shrink it, making room for NVS */
+		/delete-node/ partition@100;
+
+		code_partition: partition@100 {
+			label = "code-partition";
+			reg = <0x100 (DT_SIZE_M(4) - 0x100 - 0x10000)>;
+			read-only;
+		};
+
+		storage_partition: partition@3f0000 {
+			label = "storage";
+			reg = <0x003F0000 0x00010000>;
+		};
+	};
+};
+
+/* ─── Enable watchdog (disabled in SoC DTS) ──────────────────────────────── */
+&wdt0 {
+	status = "okay";
+};

@@ -1,0 +1,78 @@
+name: ESP8266 bridge CI
+
+# Imported from umbreon_esp_web; the firmware lives in esp8266/.
+on:
+  push:
+    branches: [main]
+    paths: ['esp8266/**', 'shared/**', 'tools/gen_settings.py', '.github/workflows/esp8266.yml']
+  pull_request:
+    branches: [main]
+    paths: ['esp8266/**', 'shared/**', 'tools/gen_settings.py', '.github/workflows/esp8266.yml']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: esp8266
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  # ── Host unit tests (CMake + Unity, no ESP8266 SDK) ───────────────────────
+  test-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run host unit tests
+        run: make test
+
+  # Build with a clean ESP8266 RTOS SDK and its matching Xtensa toolchain.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      ESP8266_SDK_REV: 858c7c2eb9004691f2c736c64a23715f6ea900c4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The legacy SDK requires Python packages that predate newer Python versions.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+
+      - name: Build firmware
+        shell: bash
+        run: |
+          export IDF_PATH="${RUNNER_TEMP}/ESP8266_RTOS_SDK"
+          git init -q "${IDF_PATH}"
+          git -C "${IDF_PATH}" remote add origin https://github.com/espressif/ESP8266_RTOS_SDK.git
+          git -C "${IDF_PATH}" fetch --tags origin "${ESP8266_SDK_REV}"
+          git -C "${IDF_PATH}" checkout --detach FETCH_HEAD
+          git -C "${IDF_PATH}" submodule update --init --recursive
+
+          python -m venv "${RUNNER_TEMP}/esp8266-venv"
+          source "${RUNNER_TEMP}/esp8266-venv/bin/activate"
+          # The SDK dependency checker imports pkg_resources.
+          python -m pip install -r "${IDF_PATH}/requirements.txt" 'setuptools==80.9.0'
+          python "${IDF_PATH}/tools/idf_tools.py" install xtensa-lx106-elf
+          idf_exports="$(python "${IDF_PATH}/tools/idf_tools.py" export)"
+          eval "${idf_exports}"
+          python "${IDF_PATH}/tools/check_python_dependencies.py"
+
+          make all
+          test -s build/umbreon_esp_web.bin
+
+      - name: Upload firmware binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-bin
+          path: esp8266/build/umbreon_esp_web.bin
+          if-no-files-found: error

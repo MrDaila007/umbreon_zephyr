@@ -1,9 +1,7 @@
 /*
  * main.c — ztest entry point
  *
- * The cfg instance lives here; individual test files are separate .c files.
+ * Individual test suites live in separate translation units.
  */
 
 #include "test_common.h"
-
-struct car_settings cfg;

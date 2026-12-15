@@ -22,63 +22,40 @@
 #include "wifi_cmd.h"
 #include "control.h"
 #include "battery.h"
+#include "buzzer.h"
 #include "tests.h"
-#include "track_learn.h"
 #include "encoder.h"
 #include "display.h"
+#include "version.h"
+#include "failsafe.h"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
 
-#define FW_VERSION "2.0.0"
-
 /* ─── Watchdog ──────────────────────────────────────────────────────────────── */
-#include <zephyr/drivers/watchdog.h>
+/* Single-feeder rule (UMB-3, see failsafe.h): the hardware watchdog is started
+ * by the control thread when it begins ticking (control_init() below) and is
+ * fed only at the end of each control tick. Boot steps before that (sensor
+ * probing, IMU calibration, first-boot ESC calibration, ESC arming delay) run
+ * without a watchdog; outputs stay at the neutral pulses car_init() set. */
 
-static const struct device *wdt_dev;
-static int wdt_channel_id;
-
-static void wdt_init(void)
-{
-	wdt_dev = DEVICE_DT_GET(DT_NODELABEL(wdt0));
-	if (!device_is_ready(wdt_dev)) {
-		LOG_WRN("Watchdog not available");
-		wdt_dev = NULL;
-		return;
-	}
-
-	struct wdt_timeout_cfg wdt_cfg = {
-		.window.min = 0,
-		.window.max = 8000,  /* 8 second timeout */
-		.callback = NULL,
-		.flags = WDT_FLAG_RESET_SOC,
-	};
-
-	wdt_channel_id = wdt_install_timeout(wdt_dev, &wdt_cfg);
-	if (wdt_channel_id < 0) {
-		LOG_ERR("Watchdog install failed: %d", wdt_channel_id);
-		wdt_dev = NULL;
-		return;
-	}
-
-	int err = wdt_setup(wdt_dev, WDT_OPT_PAUSE_HALTED_BY_DBG);
-	if (err) {
-		LOG_ERR("Watchdog setup failed: %d", err);
-		wdt_dev = NULL;
-	}
-}
-
-void wdt_feed_kick(void)
-{
-	if (wdt_dev) {
-		wdt_feed(wdt_dev, wdt_channel_id);
-	}
-}
+/* Legacy $BOOT RST= tokens (kept for existing log parsers). */
+static const char *const legacy_rst[FS_RESET_COUNT] = {
+	[FS_RESET_OTHER] = "UNK",    [FS_RESET_POR] = "POR",
+	[FS_RESET_PIN] = "PIN",      [FS_RESET_SOFTWARE] = "SW",
+	[FS_RESET_WATCHDOG] = "WDT", [FS_RESET_BROWNOUT] = "BROWNOUT",
+	[FS_RESET_DEBUG] = "UNK",
+};
 
 /* ─── LED blink for startup indication ──────────────────────────────────────── */
+/* Pico 2 has led0 on GP25. Pico 2W's LED is on the CYW43439, which this
+ * build leaves off, so there is no led0 alias and startup blink is skipped. */
+#if DT_HAS_ALIAS(led0)
 static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
+#endif
 
 static void blink_led(int count, int ms)
 {
+#if DT_HAS_ALIAS(led0)
 	if (!gpio_is_ready_dt(&led)) {
 		return;
 	}
@@ -89,6 +66,10 @@ static void blink_led(int count, int ms)
 		gpio_pin_set_dt(&led, 0);
 		k_msleep(ms);
 	}
+#else
+	ARG_UNUSED(count);
+	ARG_UNUSED(ms);
+#endif
 }
 
 /* ─── USB console init (when USB_CONSOLE=ON) ───────────────────────────────── */
@@ -123,49 +104,58 @@ int main(void)
 
 	printk("\n");
 	printk("==============================\n");
-	printk("  Umbreon Zephyr v%s\n", FW_VERSION);
+	printk("  Umbreon Zephyr v%s\n", FW_VERSION_FULL);
 	printk("==============================\n");
+
+	/* Reset cause + black-box validation before anything appends to it;
+	 * reported after WiFi is up. Nothing auto-starts after any reset:
+	 * RUN is only entered via $START or the menu. */
+	failsafe_boot();
 
 	/* Load saved settings (falls back to compile-time defaults) */
 	settings_init();
 	settings_load();
-
-	/* Start watchdog early to protect init sequence */
-	wdt_init();
 
 	/* Initialize hardware subsystems */
 	car_init();
 	taho_init();
 	sensors_init();      /* ~500 ms I2C probing */
 	imu_init();
-	wdt_feed_kick();
 	imu_calibrate();     /* ~1 sec */
-	wdt_feed_kick();
 	battery_init();
+	buzzer_init();
 	wifi_cmd_init();
-	track_learn_init();
 	encoder_init();
 	display_init();
 
 	/* Send boot status via WiFi */
 	k_msleep(200); /* Let ESP boot */
-	wifi_cmd_printf("$BOOT:SNS=%d,FW=%s\n",
-			sensors_online_count(), FW_VERSION);
+
+	enum fs_reset_cause cause = failsafe_reset_cause();
+
+	wifi_cmd_printf("$BOOT:SNS=%d,FW=%s,RST=%s,SUBJ=%s\n",
+			sensors_online_count(), FW_VERSION_FULL, legacy_rst[cause],
+			FW_COMMIT_SUBJECT);
+	/* Sent directly (not dbg_ev) so race builds report it too. */
+	wifi_cmd_printf("$EV:%lld,BOOT,cause=%s,prev_fault=%d\n", k_uptime_get(),
+			failsafe_reset_cause_name(cause), failsafe_prev_fault() ? 1 : 0);
 
 	/* ESC calibration on first boot */
-	wdt_feed_kick();
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
 	if (!cfg.calibrated) {
-		car_run_calibration(); /* feeds wdt internally */
+		tests_run_boot_calibration(); /* ~7 s, cancellable, before the watchdog */
 	} else {
 		/* Allow ESC to arm and sensors to start */
 		k_msleep(3700);
 	}
 
-	/* Start control thread */
+	/* Start control thread (it starts and solely feeds the watchdog) */
 	control_init();
 
 	/* Signal startup complete */
 	blink_led(3, 100);
+	buzzer_play(BUZZER_BOOT_READY);
 
 	wifi_cmd_printf("$BOOT:READY,UP=%lld\n", k_uptime_get());
 

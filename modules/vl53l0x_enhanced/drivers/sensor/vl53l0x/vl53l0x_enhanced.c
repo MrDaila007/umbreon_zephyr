@@ -59,6 +59,36 @@ struct vl53l0x_enh_data {
 	VL53L0X_DeviceModes current_mode;
 };
 
+/* ─── Progress hook (UMB-44) ─────────────────────────────────────────────── */
+
+/* Optional callback the app registers so a long RESTART (calibration, ref
+ * SPAD management: hundreds of ms) can keep a watchdog fed. Called between the
+ * major steps of a restart only, never during the lazy start from
+ * sample_fetch() or at boot. NULL (default): no-op, the module needs no app. */
+static void (*progress_cb)(void);
+
+void vl53l0x_enh_set_progress_cb(void (*cb)(void))
+{
+	progress_cb = cb;
+}
+
+static inline void progress(bool enabled)
+{
+	if (enabled && progress_cb) {
+		progress_cb();
+	}
+}
+
+/* Run the next step of a chain only while all previous ones succeeded: on a
+ * dying bus every failed transfer costs ~100 ms, so stop at the first error.
+ * ret keeps the first non-zero status. */
+#define CHAIN(ret, call)                                                     \
+	do {                                                                 \
+		if ((ret) == 0) {                                            \
+			(ret) = (call);                                      \
+		}                                                            \
+	} while (0)
+
 /* ─── Profile application ────────────────────────────────────────────────── */
 
 static int apply_profile(struct vl53l0x_enh_data *data, enum vl53l0x_profile profile)
@@ -75,37 +105,37 @@ static int apply_profile(struct vl53l0x_enh_data *data, enum vl53l0x_profile pro
 	switch (profile) {
 	case VL53L0X_PROFILE_DEFAULT:
 	case VL53L0X_PROFILE_LONG_RANGE:
-		ret  = VL53L0X_SetMeasurementTimingBudgetMicroSeconds(dev, 33000);
-		ret |= VL53L0X_SetLimitCheckValue(dev,
+		ret = VL53L0X_SetMeasurementTimingBudgetMicroSeconds(dev, 33000);
+		CHAIN(ret, VL53L0X_SetLimitCheckValue(dev,
 			VL53L0X_CHECKENABLE_SIGNAL_RATE_FINAL_RANGE,
-			(FixPoint1616_t)(0.1 * 65536));
-		ret |= VL53L0X_SetLimitCheckValue(dev,
+			(FixPoint1616_t)(0.1 * 65536)));
+		CHAIN(ret, VL53L0X_SetLimitCheckValue(dev,
 			VL53L0X_CHECKENABLE_SIGMA_FINAL_RANGE,
-			(FixPoint1616_t)(60 * 65536));
-		ret |= VL53L0X_SetVcselPulsePeriod(dev,
-			VL53L0X_VCSEL_PERIOD_PRE_RANGE, 18);
-		ret |= VL53L0X_SetVcselPulsePeriod(dev,
-			VL53L0X_VCSEL_PERIOD_FINAL_RANGE, 14);
+			(FixPoint1616_t)(60 * 65536)));
+		CHAIN(ret, VL53L0X_SetVcselPulsePeriod(dev,
+			VL53L0X_VCSEL_PERIOD_PRE_RANGE, 18));
+		CHAIN(ret, VL53L0X_SetVcselPulsePeriod(dev,
+			VL53L0X_VCSEL_PERIOD_FINAL_RANGE, 14));
 		break;
 
 	case VL53L0X_PROFILE_HIGH_SPEED:
-		ret  = VL53L0X_SetMeasurementTimingBudgetMicroSeconds(dev, 20000);
-		ret |= VL53L0X_SetLimitCheckValue(dev,
+		ret = VL53L0X_SetMeasurementTimingBudgetMicroSeconds(dev, 20000);
+		CHAIN(ret, VL53L0X_SetLimitCheckValue(dev,
 			VL53L0X_CHECKENABLE_SIGNAL_RATE_FINAL_RANGE,
-			(FixPoint1616_t)(0.25 * 65536));
-		ret |= VL53L0X_SetLimitCheckValue(dev,
+			(FixPoint1616_t)(0.25 * 65536)));
+		CHAIN(ret, VL53L0X_SetLimitCheckValue(dev,
 			VL53L0X_CHECKENABLE_SIGMA_FINAL_RANGE,
-			(FixPoint1616_t)(32 * 65536));
+			(FixPoint1616_t)(32 * 65536)));
 		break;
 
 	case VL53L0X_PROFILE_HIGH_ACCURACY:
-		ret  = VL53L0X_SetMeasurementTimingBudgetMicroSeconds(dev, 200000);
-		ret |= VL53L0X_SetLimitCheckValue(dev,
+		ret = VL53L0X_SetMeasurementTimingBudgetMicroSeconds(dev, 200000);
+		CHAIN(ret, VL53L0X_SetLimitCheckValue(dev,
 			VL53L0X_CHECKENABLE_SIGNAL_RATE_FINAL_RANGE,
-			(FixPoint1616_t)(0.25 * 65536));
-		ret |= VL53L0X_SetLimitCheckValue(dev,
+			(FixPoint1616_t)(0.25 * 65536)));
+		CHAIN(ret, VL53L0X_SetLimitCheckValue(dev,
 			VL53L0X_CHECKENABLE_SIGMA_FINAL_RANGE,
-			(FixPoint1616_t)(32 * 65536));
+			(FixPoint1616_t)(32 * 65536)));
 		break;
 
 	default:
@@ -130,7 +160,7 @@ static int apply_profile(struct vl53l0x_enh_data *data, enum vl53l0x_profile pro
 
 /* ─── Hardware init (lazy, called on first sample_fetch) ─────────────────── */
 
-static int vl53l0x_enh_setup(const struct device *dev)
+static int vl53l0x_enh_setup(const struct device *dev, bool report)
 {
 	struct vl53l0x_enh_data *data = dev->data;
 	VL53L0X_DEV vl = &data->vl53l0x;
@@ -140,12 +170,14 @@ static int vl53l0x_enh_setup(const struct device *dev)
 	uint8_t is_aperture_spads;
 
 	ret = VL53L0X_StaticInit(vl);
+	progress(report);
 	if (ret) {
 		LOG_ERR("[%s] StaticInit failed: %d", dev->name, ret);
 		return -EIO;
 	}
 
 	ret = VL53L0X_PerformRefCalibration(vl, &vhv, &phase_cal);
+	progress(report);
 	if (ret) {
 		LOG_ERR("[%s] RefCalibration failed: %d", dev->name, ret);
 		return -EIO;
@@ -153,6 +185,7 @@ static int vl53l0x_enh_setup(const struct device *dev)
 
 	ret = VL53L0X_PerformRefSpadManagement(vl, &ref_spad_count,
 						&is_aperture_spads);
+	progress(report);
 	if (ret) {
 		LOG_ERR("[%s] RefSpadManagement failed: %d", dev->name, ret);
 		return -EIO;
@@ -160,6 +193,7 @@ static int vl53l0x_enh_setup(const struct device *dev)
 
 	/* Default mode: single-shot */
 	ret = VL53L0X_SetDeviceMode(vl, VL53L0X_DEVICEMODE_SINGLE_RANGING);
+	progress(report);
 	if (ret) {
 		LOG_ERR("[%s] SetDeviceMode failed: %d", dev->name, ret);
 		return -EIO;
@@ -167,26 +201,31 @@ static int vl53l0x_enh_setup(const struct device *dev)
 	data->current_mode = VL53L0X_DEVICEMODE_SINGLE_RANGING;
 
 	/* Enable limit checks */
-	ret  = VL53L0X_SetLimitCheckEnable(vl,
+	ret = VL53L0X_SetLimitCheckEnable(vl,
 		VL53L0X_CHECKENABLE_SIGMA_FINAL_RANGE, 1);
-	ret |= VL53L0X_SetLimitCheckEnable(vl,
-		VL53L0X_CHECKENABLE_SIGNAL_RATE_FINAL_RANGE, 1);
+	CHAIN(ret, VL53L0X_SetLimitCheckEnable(vl,
+		VL53L0X_CHECKENABLE_SIGNAL_RATE_FINAL_RANGE, 1));
+	progress(report);
 	if (ret) {
 		LOG_ERR("[%s] SetLimitCheckEnable failed: %d", dev->name, ret);
 		return -EIO;
 	}
 
 	/* Apply default profile */
-	ret  = VL53L0X_SetLimitCheckValue(vl,
+	ret = VL53L0X_SetLimitCheckValue(vl,
 		VL53L0X_CHECKENABLE_SIGNAL_RATE_FINAL_RANGE, DEFAULT_SIGNAL_LIMIT);
-	ret |= VL53L0X_SetLimitCheckValue(vl,
-		VL53L0X_CHECKENABLE_SIGMA_FINAL_RANGE, DEFAULT_SIGMA_LIMIT);
-	ret |= VL53L0X_SetMeasurementTimingBudgetMicroSeconds(vl,
-		DEFAULT_TIMING_BUDGET);
-	ret |= VL53L0X_SetVcselPulsePeriod(vl,
-		VL53L0X_VCSEL_PERIOD_PRE_RANGE, DEFAULT_VCSEL_PRE_RANGE);
-	ret |= VL53L0X_SetVcselPulsePeriod(vl,
-		VL53L0X_VCSEL_PERIOD_FINAL_RANGE, DEFAULT_VCSEL_FINAL_RANGE);
+	progress(report);
+	CHAIN(ret, VL53L0X_SetLimitCheckValue(vl,
+		VL53L0X_CHECKENABLE_SIGMA_FINAL_RANGE, DEFAULT_SIGMA_LIMIT));
+	progress(report);
+	CHAIN(ret, VL53L0X_SetMeasurementTimingBudgetMicroSeconds(vl,
+		DEFAULT_TIMING_BUDGET));
+	progress(report);
+	CHAIN(ret, VL53L0X_SetVcselPulsePeriod(vl,
+		VL53L0X_VCSEL_PERIOD_PRE_RANGE, DEFAULT_VCSEL_PRE_RANGE));
+	progress(report);
+	CHAIN(ret, VL53L0X_SetVcselPulsePeriod(vl,
+		VL53L0X_VCSEL_PERIOD_FINAL_RANGE, DEFAULT_VCSEL_FINAL_RANGE));
 	if (ret) {
 		LOG_ERR("[%s] default config failed: %d", dev->name, ret);
 		return -EIO;
@@ -195,7 +234,7 @@ static int vl53l0x_enh_setup(const struct device *dev)
 	return 0;
 }
 
-static int vl53l0x_enh_start(const struct device *dev)
+static int vl53l0x_enh_start(const struct device *dev, bool report)
 {
 	const struct vl53l0x_enh_config *cfg = dev->config;
 	struct vl53l0x_enh_data *data = dev->data;
@@ -237,21 +276,74 @@ static int vl53l0x_enh_start(const struct device *dev)
 		return -ENOTSUP;
 	}
 
+	progress(report);
+
 	/* Data init */
 	ret = VL53L0X_DataInit(vl);
+	progress(report);
 	if (ret) {
 		LOG_ERR("[%s] DataInit failed: %d", dev->name, ret);
 		return -ENOTSUP;
 	}
 
 	/* Full setup: calibration + default config */
-	r = vl53l0x_enh_setup(dev);
+	r = vl53l0x_enh_setup(dev, report);
 	if (r < 0) {
 		return r;
 	}
 
 	data->started = true;
 	LOG_DBG("[%s] Started", dev->name);
+	return 0;
+}
+
+static int vl53l0x_enh_restart(const struct device *dev)
+{
+	const struct vl53l0x_enh_config *cfg = dev->config;
+	struct vl53l0x_enh_data *data = dev->data;
+	VL53L0X_DEV vl = &data->vl53l0x;
+	int r;
+
+	if (!cfg->xshut.port) {
+		return -ENOTSUP;
+	}
+
+	if (data->continuous_running) {
+		/* StopMeasurement ignores its 6 write errors, ~100 ms each on a dead
+		 * bus (UMB-44). One failed read is enough to skip it: the XSHUT cycle
+		 * below resets the device anyway. */
+		uint16_t chip_id;
+
+		if (VL53L0X_RdWord(vl, VL53L0X_REG_WHO_AM_I, &chip_id) == 0) {
+			/* Feed right before: if the bus dies between the read and
+			 * here, the unfed stretch is StopMeasurement alone, whose 6
+			 * ignored writes cost up to ~6 x 100 ms on a dead bus. That is
+			 * the one place this driver cannot bound by itself; the app
+			 * probes the bus right before RESTART to make it rare. */
+			progress(true);
+			(void)VL53L0X_StopMeasurement(vl);
+		}
+	}
+
+	data->started = false;
+	data->continuous_running = false;
+	data->current_mode = VL53L0X_DEVICEMODE_SINGLE_RANGING;
+	vl->I2cDevAddr = VL53L0X_INITIAL_ADDR;
+
+	r = gpio_pin_configure_dt(&cfg->xshut, GPIO_OUTPUT_ACTIVE);
+	if (r < 0) {
+		LOG_ERR("[%s] XSHUT active failed: %d", dev->name, r);
+		return -EIO;
+	}
+	k_sleep(K_MSEC(5));
+
+	r = vl53l0x_enh_start(dev, true);
+	if (r < 0) {
+		LOG_ERR("[%s] restart failed: %d", dev->name, r);
+		return r;
+	}
+
+	LOG_WRN("[%s] restarted", dev->name);
 	return 0;
 }
 
@@ -269,7 +361,7 @@ static int vl53l0x_enh_sample_fetch(const struct device *dev,
 			chan == SENSOR_CHAN_PROX);
 
 	if (!data->started) {
-		int r = vl53l0x_enh_start(dev);
+		int r = vl53l0x_enh_start(dev, false);
 		if (r < 0) {
 			return r;
 		}
@@ -304,6 +396,7 @@ static int vl53l0x_enh_sample_fetch(const struct device *dev,
 		if (ret) {
 			LOG_WRN("[%s] ClearInterrupt failed: %d",
 				dev->name, ret);
+			return -EIO;
 		}
 	}
 
@@ -374,7 +467,7 @@ static int vl53l0x_enh_attr_set(const struct device *dev,
 	VL53L0X_DEV vl = &data->vl53l0x;
 	VL53L0X_Error ret;
 
-	if (!data->started) {
+	if (!data->started && (int)attr != SENSOR_ATTR_VL53L0X_RESTART) {
 		return -ENODEV;
 	}
 
@@ -476,6 +569,9 @@ static int vl53l0x_enh_attr_set(const struct device *dev,
 			return -EIO;
 		}
 		break;
+
+	case SENSOR_ATTR_VL53L0X_RESTART:
+		return vl53l0x_enh_restart(dev);
 
 	default:
 		return -ENOTSUP;
@@ -638,7 +734,7 @@ static int vl53l0x_enh_init(const struct device *dev)
 			dev->name);
 		return -ENOTSUP;
 	}
-	r = vl53l0x_enh_start(dev);
+	r = vl53l0x_enh_start(dev, false);
 	if (r) {
 		return r;
 	}
@@ -651,7 +747,7 @@ static int vl53l0x_enh_init(const struct device *dev)
 /* ─── Device instantiation ───────────────────────────────────────────────── */
 
 #define VL53L0X_ENH_INIT(inst)                                               \
-	static struct vl53l0x_enh_config vl53l0x_enh_cfg_##inst = {          \
+	static const struct vl53l0x_enh_config vl53l0x_enh_cfg_##inst = {    \
 		.i2c = I2C_DT_SPEC_INST_GET(inst),                          \
 		.xshut = GPIO_DT_SPEC_INST_GET_OR(inst, xshut_gpios, {}),   \
 	};                                                                   \

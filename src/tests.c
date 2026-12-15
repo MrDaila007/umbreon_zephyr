@@ -3,12 +3,15 @@
  *
  * Ported from Umbreon_roborace.ino: wifi_test_lidar(), wifi_test_servo(), etc.
  *
- * Tests run in the caller's thread context (wifi_cmd thread).
- * k_msleep() is used instead of delay() — yields CPU to other threads.
+ * Tests run on the wifi_async thread. Every actuator write and every sleep
+ * goes through test_guard (UMB-1): a stop source cancels the running test,
+ * further writes are refused and the cancellable sleep returns at once, so
+ * each test exits on its next write/sleep and never re-drives the ESC.
  */
 
 #include "tests.h"
 #include "settings.h"
+#include "timescale.h"
 #include "car.h"
 #include "tachometer.h"
 #include "sensors.h"
@@ -16,6 +19,9 @@
 #include "wifi_cmd.h"
 #include "control.h"
 #include "display.h"
+#include "debug_trace.h"
+#include "test_guard.h"
+#include "buzzer.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
@@ -28,11 +34,49 @@
 
 LOG_MODULE_REGISTER(tests, LOG_LEVEL_INF);
 
-/* ─── Abort check ─────────────────────────────────────────────────────────── */
-extern void wdt_feed_kick(void);
+/* One step of the speed PID measurement (same source/filter/stale rule as
+ * car_pid_control()) for the tuning tests: they must identify the plant as
+ * the PID sees it. `dc` is the pulse count since the previous sample. */
+static float pid_measure_step(const struct car_settings *cfg, uint32_t dc,
+			      float dt, float prev_filtered,
+			      uint32_t *implausible_ticks)
+{
+	float raw = 0.0f;
+	float filtered;
+	uint32_t stale_us = 500000U;
+	bool use_counts = !IS_ENABLED(CONFIG_APP_CONTROL_INSTANT_TACHOMETER);
 
-/* Tests cannot easily check UART for $STOP mid-flight in the threaded model.
- * We rely on test timeouts and wdt_feed_kick() to keep the watchdog happy. */
+	if (IS_ENABLED(CONFIG_APP_CONTROL_INSTANT_TACHOMETER)) {
+		if (taho_peek_pid_speed(&raw)) {
+			*implausible_ticks = 0;
+		} else if (*implausible_ticks <
+			   (uint32_t)ts_ms_to_ticks(TAHO_PID_HOLD_MS, cfg->loop_ms)) {
+			(*implausible_ticks)++;
+			raw = prev_filtered; /* implausible: hold briefly */
+		} else {
+			use_counts = true; /* sustained: per-tick count */
+		}
+		stale_us = TAHO_PID_STALE_US;
+	}
+	if (use_counts && cfg->encoder_holes > 0) {
+		raw = (dc / (float)cfg->encoder_holes) *
+		      ((float)M_PI * cfg->wheel_diam_m) / dt;
+	}
+	float a = ts_ema_alpha(0.7f, cfg->loop_ms);
+
+	filtered = a * raw + (1.0f - a) * prev_filtered;
+	return taho_time_since_last_us() > stale_us ? 0.0f : filtered;
+}
+
+/* ─── Cancellation ────────────────────────────────────────────────────────── */
+/* Each test returns as soon as a guarded write or sleep reports a cancel; the
+ * stop source has already written neutral. Tests never feed the watchdog:
+ * the control thread keeps ticking (idle) while a test runs (UMB-3). */
+
+bool tests_is_active(void)
+{
+	return test_guard_active();
+}
 
 /* ─── Test: lidar (sensors) ───────────────────────────────────────────────── */
 
@@ -40,13 +84,14 @@ static void test_lidar(void)
 {
 	int64_t start = k_uptime_get();
 	while ((k_uptime_get() - start) < 5000) {
-		wdt_feed_kick();
-		int *s = sensors_poll();
+		int s[SENSOR_COUNT];
+		sensors_get_distances(s);
 		wifi_cmd_printf("$T:LIDAR"
 				",HL=%d,L=%d,FL=%d,FR=%d,R=%d,HR=%d\n",
 				s[IDX_HARD_LEFT], s[IDX_LEFT], s[IDX_FRONT_LEFT],
 				s[IDX_FRONT_RIGHT], s[IDX_RIGHT], s[IDX_HARD_RIGHT]);
-		k_msleep(100);
+		if (!test_sleep_ms(100))
+			return;
 	}
 	wifi_cmd_send("$TDONE:lidar\n");
 }
@@ -55,30 +100,29 @@ static void test_lidar(void)
 
 static void test_servo(void)
 {
-	wifi_cmd_send("$T:SERVO,phase=left\n");
-	car_write_steer(-1000);
-	k_msleep(800);
+	static const struct {
+		const char *phase;
+		int steer;
+		int ms;
+	} steps[] = {{"left", -1000, 800}, {"right", 1000, 800}, {"center", 0, 400}};
 
-	wifi_cmd_send("$T:SERVO,phase=right\n");
-	car_write_steer(1000);
-	k_msleep(800);
-
-	wifi_cmd_send("$T:SERVO,phase=center\n");
-	car_write_steer(0);
-	k_msleep(400);
+	for (size_t i = 0; i < ARRAY_SIZE(steps); i++) {
+		wifi_cmd_printf("$T:SERVO,phase=%s\n", steps[i].phase);
+		if (!test_write_steer(steps[i].steer) || !test_sleep_ms(steps[i].ms))
+			return;
+	}
 
 	wifi_cmd_send("$T:SERVO,phase=sweep\n");
 	for (int i = -100; i <= 100; i++) {
-		car_write_steer(i * 10);
-		k_msleep(8);
-		wdt_feed_kick();
+		if (!test_write_steer(i * 10) || !test_sleep_ms(8))
+			return;
 	}
 	for (int i = 100; i >= -100; i--) {
-		car_write_steer(i * 10);
-		k_msleep(8);
-		wdt_feed_kick();
+		if (!test_write_steer(i * 10) || !test_sleep_ms(8))
+			return;
 	}
-	car_write_steer(0);
+	if (!test_write_steer(0))
+		return;
 	wifi_cmd_send("$TDONE:servo\n");
 }
 
@@ -89,7 +133,6 @@ static void test_taho(void)
 	taho_reset();
 	int64_t start = k_uptime_get();
 	while ((k_uptime_get() - start) < 5000) {
-		wdt_feed_kick();
 		uint32_t cnt = taho_get_count();
 		bool stopped = taho_time_since_last_us() > 500000;
 		float speed_ms = stopped ? 0.0f : taho_get_speed();
@@ -97,7 +140,8 @@ static void test_taho(void)
 		wifi_cmd_printf("$T:TAHO,pulses=%u,speed=%.2f,state=%s\n",
 				cnt, (double)speed_ms,
 				stopped ? "stopped" : "spinning");
-		k_msleep(150);
+		if (!test_sleep_ms(150))
+			return;
 	}
 	wifi_cmd_send("$TDONE:taho\n");
 }
@@ -106,18 +150,20 @@ static void test_taho(void)
 
 static void test_esc(void)
 {
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
 	wifi_cmd_send("$T:ESC,phase=arm\n");
-	car_write_speed(0);
-	k_msleep(2000);
+	if (!test_write_speed(0) || !test_sleep_ms(2000))
+		return;
 
 	taho_reset();
 
 	wifi_cmd_send("$T:ESC,phase=run\n");
-	car_write_esc_us(cfg.min_speed);
+	if (!test_write_esc_us(cfg.min_speed))
+		return;
 
 	int64_t esc_start = k_uptime_get();
 	while ((k_uptime_get() - esc_start) < 2000) {
-		wdt_feed_kick();
 		uint32_t cnt = taho_get_count();
 		bool stopped = taho_time_since_last_us() > 500000;
 		float speed_ms = stopped ? 0.0f : taho_get_speed();
@@ -125,11 +171,12 @@ static void test_esc(void)
 
 		wifi_cmd_printf("$T:ESC,pulses=%u,revs=%.1f,speed=%.2f\n",
 				cnt, (double)revs, (double)speed_ms);
-		k_msleep(100);
+		if (!test_sleep_ms(100))
+			return;
 	}
 
-	car_write_speed(0);
-	k_msleep(500);
+	if (!test_write_speed(0) || !test_sleep_ms(500))
+		return;
 
 	uint32_t final_cnt = taho_get_count();
 	wifi_cmd_printf("$T:ESC,phase=done,total_pulses=%u,total_revs=%.1f\n",
@@ -145,34 +192,36 @@ static void test_speed(void)
 	float target = 1.5f;
 
 	wifi_cmd_send("$T:SPEED,phase=arm\n");
-	car_write_speed(0);
-	k_msleep(2000);
+	if (!test_write_speed(0) || !test_sleep_ms(2000))
+		return;
 
-	car_pid_reset();
+	/* test_write_speed(0) above already reset the PID state. */
 	taho_reset();
 
 	wifi_cmd_send("$T:SPEED,phase=run\n");
-	car_write_speed_ms(target);
+	if (!test_write_speed_ms(target))
+		return;
 	int64_t prev_ms = k_uptime_get();
 	int64_t start = k_uptime_get();
 
 	while ((k_uptime_get() - start) < 10000) {
-		wdt_feed_kick();
 		int64_t now_ms = k_uptime_get();
 		if (now_ms - prev_ms < 80) {
-			k_msleep(10);
+			if (!test_sleep_ms(10))
+				return;
 			continue;
 		}
 		prev_ms = now_ms;
 
-		car_pid_control();
+		if (!test_pid_control())
+			return;
 
 		wifi_cmd_printf("$T:SPEED,target=%.2f,actual=%.2f\n",
 				(double)target, (double)taho_get_speed());
 	}
 
-	car_write_speed(0);
-	car_write_speed_ms(0);
+	if (!test_write_speed(0) || !test_write_speed_ms(0))
+		return;
 	wifi_cmd_send("$TDONE:speed\n");
 }
 
@@ -180,6 +229,8 @@ static void test_speed(void)
 
 static void test_autotune(void)
 {
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
 	const float TARGET = 1.5f;
 	const int RELAY_D = 20;
 	const float HYST = 0.10f;
@@ -189,14 +240,15 @@ static void test_autotune(void)
 	const int64_t TIMEOUT = 40000;
 
 	wifi_cmd_send("$T:TUNE,phase=arm\n");
-	car_write_speed(0);
-	k_msleep(2000);
+	if (!test_write_speed(0) || !test_sleep_ms(2000))
+		return;
 	taho_reset();
 
 	wifi_cmd_send("$T:TUNE,phase=relay\n");
 
 	bool relay_high = true;
 	float filtered = 0;
+	uint32_t implausible_ticks = 0;
 	float speed_peak = 0, speed_trough = 999.0f;
 	uint32_t prev_cnt = 0;
 	int64_t prev_ms = k_uptime_get();
@@ -209,13 +261,14 @@ static void test_autotune(void)
 	int np = 0, nt = 0, nsw = 0;
 
 	int esc_val = CLAMP(BASE_ESC + RELAY_D, NEUTRAL_SPEED, cfg.max_speed);
-	car_write_esc_us(esc_val);
+	if (!test_write_esc_us(esc_val))
+		return;
 
 	while (k_uptime_get() - start_ms < TIMEOUT) {
-		wdt_feed_kick();
 		int64_t now = k_uptime_get();
 		if (now - prev_ms < 80) {
-			k_msleep(10);
+			if (!test_sleep_ms(10))
+				return;
 			continue;
 		}
 		float dt = (now - prev_ms) / 1000.0f;
@@ -224,12 +277,8 @@ static void test_autotune(void)
 		uint32_t cnt = taho_get_count();
 		uint32_t dc = cnt - prev_cnt;
 		prev_cnt = cnt;
-		float raw = (dc / (float)cfg.encoder_holes) *
-			    ((float)M_PI * cfg.wheel_diam_m) / dt;
-		filtered = 0.7f * raw + 0.3f * filtered;  /* match PID filter */
-		if (taho_time_since_last_us() > 500000) {
-			filtered = 0;
-		}
+		filtered = pid_measure_step(&cfg, dc, dt, filtered,
+				    &implausible_ticks);  /* match PID */
 
 		if (filtered > speed_peak)   speed_peak = filtered;
 		if (filtered < speed_trough) speed_trough = filtered;
@@ -258,7 +307,8 @@ static void test_autotune(void)
 
 		esc_val = relay_high ? (BASE_ESC + RELAY_D) : (BASE_ESC - RELAY_D);
 		esc_val = CLAMP(esc_val, NEUTRAL_SPEED, cfg.max_speed);
-		car_write_esc_us(esc_val);
+		if (!test_write_esc_us(esc_val))
+			return;
 
 		wifi_cmd_printf("$T:TUNE,speed=%.2f,relay=%d,half=%d\n",
 				(double)filtered, relay_high ? 1 : 0, half_cycle);
@@ -266,8 +316,8 @@ static void test_autotune(void)
 		if (half_cycle >= SKIP_HALF + NEED_HALF) break;
 	}
 
-	car_write_speed(0);
-	k_msleep(500);
+	if (!test_write_speed(0) || !test_sleep_ms(500))
+		return;
 
 	if (np < 2 || nt < 2 || nsw < 4) {
 		wifi_cmd_send("$T:TUNE,phase=error,msg=not_enough_data\n");
@@ -350,10 +400,14 @@ static void test_autotune(void)
 #define PTUNE_NOISE_THRESH  0.03f
 #define PTUNE_MAX_SPEED     0.50f /* abort step if exceeded */
 
-/* Reactive steering for pidtune — keeps car away from walls */
-static void ptune_steer(void)
+/* Reactive steering for pidtune — keeps car away from walls. False once
+ * the test is cancelled. */
+static bool ptune_steer(void)
 {
-	int *s = sensors_poll();
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
+	int s[SENSOR_COUNT];
+	sensors_get_distances(s);
 
 	int diff;
 	if (s[IDX_LEFT] > cfg.side_open_dist &&
@@ -372,17 +426,18 @@ static void ptune_steer(void)
 		diff -= cfg.front_obstacle_dist - s[IDX_FRONT_RIGHT];
 
 	int steer = (int)(diff * cfg.coe_clear);
-	car_write_steer(steer);
+	return test_write_steer(steer);
 }
 
 static void test_pidtune(void)
 {
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
 	const int N_STEPS = 5;
 
 	wifi_cmd_send("$T:PTUNE,phase=arm\n");
-	car_write_speed(0);
-	car_write_steer(0);
-	k_msleep(2000);
+	if (!test_write_speed(0) || !test_write_steer(0) || !test_sleep_ms(2000))
+		return;
 	taho_reset();
 
 	/* ESC values: N steps within the low-speed region.
@@ -413,31 +468,35 @@ static void test_pidtune(void)
 				si + 1, N_STEPS, esc);
 
 		/* Full stop between steps */
-		car_write_esc_us(NEUTRAL_SPEED);
-		car_write_steer(0);
+		if (!test_write_esc_us(NEUTRAL_SPEED) || !test_write_steer(0))
+			return;
 		taho_reset();
-		k_msleep(PTUNE_SETTLE_MS);
+		if (!test_sleep_ms(PTUNE_SETTLE_MS))
+			return;
 
 		/* Apply ESC step */
 		uint32_t prev_cnt = taho_get_count();
 		float filtered = 0;
+		uint32_t implausible_ticks = 0;
 		int ns = 0;
 		int64_t t0 = k_uptime_get();
 		int64_t prev_t = t0;
 		bool speed_cut = false;
 
-		car_write_esc_us(esc);
+		if (!test_write_esc_us(esc))
+			return;
 
 		while ((k_uptime_get() - t0) < PTUNE_STEP_MS &&
 		       ns < PTUNE_MAX_SAMPLES) {
-			wdt_feed_kick();
 
 			/* Reactive wall-avoidance steering */
-			ptune_steer();
+			if (!ptune_steer())
+				return;
 
 			int64_t now = k_uptime_get();
 			if (now - prev_t < PTUNE_SAMPLE_MS) {
-				k_msleep(5);
+				if (!test_sleep_ms(5))
+					return;
 				continue;
 			}
 			float dt = (now - prev_t) / 1000.0f;
@@ -446,11 +505,8 @@ static void test_pidtune(void)
 			uint32_t cnt = taho_get_count();
 			uint32_t dc = cnt - prev_cnt;
 			prev_cnt = cnt;
-			float raw = (dc / (float)cfg.encoder_holes) *
-				    ((float)M_PI * cfg.wheel_diam_m) / dt;
-			filtered = 0.7f * raw + 0.3f * filtered;
-			if (taho_time_since_last_us() > 500000)
-				filtered = 0;
+			filtered = pid_measure_step(&cfg, dc, dt, filtered,
+					    &implausible_ticks);
 
 			/* Safety: abort step if speed exceeds limit */
 			if (filtered > PTUNE_MAX_SPEED) {
@@ -465,8 +521,8 @@ static void test_pidtune(void)
 					(double)((now - t0) / 1000.0f));
 		}
 
-		car_write_esc_us(NEUTRAL_SPEED);
-		car_write_steer(0);
+		if (!test_write_esc_us(NEUTRAL_SPEED) || !test_write_steer(0))
+			return;
 
 		if (speed_cut) {
 			wifi_cmd_printf("$T:PTUNE,step_cut,n=%d,v=%.2f\n",
@@ -530,9 +586,8 @@ static void test_pidtune(void)
 				(double)ss);
 	}
 
-	car_write_speed(0);
-	car_write_steer(0);
-	k_msleep(500);
+	if (!test_write_speed(0) || !test_write_steer(0) || !test_sleep_ms(500))
+		return;
 
 	if (nv < 1) {
 		wifi_cmd_send("$T:PTUNE,phase=error,msg=no_valid_steps\n");
@@ -603,13 +658,15 @@ static void test_pidtune(void)
 
 static void test_reactive(void)
 {
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
 	const int CLOSE_DIST = cfg.front_obstacle_dist;
 	const int FAR_DIST = 3000;
 
 	int64_t start = k_uptime_get();
 	while ((k_uptime_get() - start) < 30000) {
-		wdt_feed_kick();
-		int *s = sensors_poll();
+		int s[SENSOR_COUNT];
+		sensors_get_distances(s);
 
 		int L  = s[IDX_LEFT],  FL = s[IDX_FRONT_LEFT];
 		int FR = s[IDX_FRONT_RIGHT], R = s[IDX_RIGHT];
@@ -620,48 +677,144 @@ static void test_reactive(void)
 
 		float steer_f = CLAMP(diff / (float)FAR_DIST, -1.0f, 1.0f);
 		int steer_val = (int)(steer_f * 1000.0f);
-		car_write_steer(steer_val);
+		if (!test_write_steer(steer_val))
+			return;
 
 		wifi_cmd_printf("$T:REACT,L=%d,FL=%d,FR=%d,R=%d,steer=%d\n",
 				L, FL, FR, R, steer_val);
-		k_msleep(50);
+		if (!test_sleep_ms(50))
+			return;
 	}
 
-	car_write_steer(0);
+	if (!test_write_steer(0))
+		return;
 	wifi_cmd_send("$TDONE:reactive\n");
 }
 
 /* ─── Test: calibration ───────────────────────────────────────────────────── */
 
+/* ESC calibration max → min → neutral, shared by $TEST:cal and the first-boot
+ * path (tests_run_boot_calibration). Caller owns the test_guard token, so a
+ * stop source cancels it: the stop writes neutral under control's mutex, every
+ * further write here is refused, an interrupted run saves nothing and
+ * restores CAL, and $T:CAL,phase=aborted is reported (no $TDONE). */
 static void test_cal(void)
 {
-	cfg.calibrated = false;
-	car_run_calibration();
+	static const struct {
+		const char *phase;
+		int us;
+		int ms;
+	} steps[] = {
+		{"esc_max", 2000, 3000},
+		{"esc_min", 1000, 3000},
+		{"esc_neutral", NEUTRAL_SPEED, 1000},
+	};
+	struct car_settings cfg;
+	settings_get_copy(&cfg);
+
+	settings_apply("CAL=0");
+	for (size_t i = 0; i < ARRAY_SIZE(steps); i++) {
+		wifi_cmd_printf("$T:CAL,phase=%s\n", steps[i].phase);
+		if (!test_write_esc_us(steps[i].us) || !test_sleep_ms(steps[i].ms))
+			goto aborted;
+	}
+	/* Final neutral, then the commit point: CAL=1 is applied only after a
+	 * stop can no longer abort the run. A stop after this still leaves the
+	 * ESC neutral (the stop source wrote it) but the run is done and saved. */
+	if (!test_write_esc_us(NEUTRAL_SPEED) || !test_guard_commit())
+		goto aborted;
+
+	if (!settings_apply("CAL=1") || !settings_save()) {
+		/* Not persisted: RAM goes back, and the wire must not say done. */
+		settings_apply(cfg.calibrated ? "CAL=1" : "CAL=0");
+		LOG_ERR("ESC calibration: saving CAL failed");
+		wifi_cmd_send("$T:CAL,phase=save_failed\n");
+		return;
+	}
+
+	wifi_cmd_send("$T:CAL,phase=done\n");
+	wifi_cmd_send("$TDONE:cal\n");
+	buzzer_play(BUZZER_CAL_DONE);
+	return;
+
+aborted:
+	if (cfg.calibrated)
+		settings_apply("CAL=1");
+	wifi_cmd_send("$T:CAL,phase=aborted\n");
+}
+
+/* First boot, main thread, before control_init() (so the control_ready gate
+ * and control_try_begin_test() cannot be used): claim the same token
+ * directly. Every stop source reaches test_guard_cancel() through
+ * neutralize_locked(), so a stop aborts the calibration like a $TEST:cal. */
+void tests_run_boot_calibration(void)
+{
+	if (!test_guard_begin(test_guard_epoch())) {
+		/* A stop landed after the epoch read, or a test owns the token. */
+		LOG_WRN("ESC calibration not started: stop or test in progress");
+		wifi_cmd_send("$T:CAL,phase=aborted\n");
+		return;
+	}
+	test_cal();
+	const char *src = test_guard_end();
+	if (src)
+		LOG_WRN("ESC calibration aborted by %s", src);
+	else
+		LOG_INF("ESC calibration complete");
 }
 
 /* ─── Dispatcher ──────────────────────────────────────────────────────────── */
 
-void tests_run_by_name(const char *name)
-{
-	/* Auto-stop car before running any test */
-	if (control_is_running()) {
-		control_cmd_stop();
-	}
+static const struct {
+	const char *name;
+	void (*run)(void);
+} test_table[] = {
+	{"lidar", test_lidar},       {"servo", test_servo},       {"taho", test_taho},
+	{"esc", test_esc},           {"speed", test_speed},       {"autotune", test_autotune},
+	{"pidtune", test_pidtune},   {"reactive", test_reactive}, {"cal", test_cal},
+};
 
+static int find_test(const char *name)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(test_table); i++) {
+		if (strcmp(name, test_table[i].name) == 0)
+			return (int)i;
+	}
+	return -1;
+}
+
+bool tests_name_valid(const char *name)
+{
+	return find_test(name) >= 0;
+}
+
+void tests_run_by_name(const char *name, uint32_t epoch)
+{
+	int idx = find_test(name);
+	if (idx < 0 || !control_try_begin_test(epoch)) {
+		/* Unknown (only table names are queued), not idle, battery cutoff,
+		 * or a stop since it was queued. The menu already showed the
+		 * test screen. */
+		wifi_cmd_send(idx < 0 ? "$NAK:unknown_test\n" : "$NAK:busy\n");
+		display_notify_test_state(false);
+		return;
+	}
+	/* Table names only: safe inside the k=v event payload. */
+	name = test_table[idx].name;
+	dbg_ev("TEST", "name=%s,state=start", name);
 	display_notify_test_state(true);
 
-	if      (strcmp(name, "lidar")    == 0) test_lidar();
-	else if (strcmp(name, "servo")    == 0) test_servo();
-	else if (strcmp(name, "taho")     == 0) test_taho();
-	else if (strcmp(name, "esc")      == 0) test_esc();
-	else if (strcmp(name, "speed")    == 0) test_speed();
-	else if (strcmp(name, "autotune") == 0) test_autotune();
-	else if (strcmp(name, "pidtune")  == 0) test_pidtune();
-	else if (strcmp(name, "reactive") == 0) test_reactive();
-	else if (strcmp(name, "cal")      == 0) test_cal();
-	else {
-		wifi_cmd_printf("$NAK:unknown_test:%s\n", name);
-	}
+	test_table[idx].run();
+
+	/* Normal end leaves neutral through the guard. After a cancel the stop
+	 * source already did, and these writes are refused. */
+	(void)test_write_speed(0);
+	(void)test_write_steer(0);
 
 	display_notify_test_state(false);
+	const char *src = test_guard_end();
+	if (src)
+		dbg_ev("TEST", "name=%s,state=cancelled,src=%s", name, src);
+	else
+		dbg_ev("TEST", "name=%s,state=end", name);
 }

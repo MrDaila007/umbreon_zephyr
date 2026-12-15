@@ -82,12 +82,13 @@ gradually for faster laps once PID and steering are stable.
 **0** = instant step (old behavior). A value around **0.8–1.2** softens starts
 and SPD1↔SPD2 transitions. Feedforward follows the slewed setpoint.
 
-### Start kick (KOP, KOM)
+### Start kick (KOP, KOM, CKU)
 
 Short **extra ESC pulse** when commanding forward from rest:
 
-- `KOP`: percent of **(XSP − MSP)** span added as µs (capped in firmware)
+- `KOP`: percent of forward ESC span **(XSP − 1500)** added as µs (capped in firmware)
 - `KOM`: duration in **ms**; ends early when measured speed reaches ~78% of setpoint
+- `CKU`: extra ESC µs at full steering lock while speed is still near zero
 - `KOP = 0` disables kick
 
 Use a small kick if the car is lazy off the line; reduce if it lurches.
@@ -99,7 +100,7 @@ Use a small kick if the car is lazy off the line; reduce if it lurches.
 - `BSP`: reverse pulse (µs)
 
 If the motor doesn't start at low speeds, **increase MSP** slightly. If top speed
-is too high, **decrease XSP**. Kick strength scales with **(XSP − MSP)**.
+is too high, **decrease XSP**. Kick strength scales with **(XSP − 1500)**.
 
 ## Obstacle Detection
 
@@ -122,21 +123,14 @@ This affects wrong-direction detection (`WDD` threshold).
 
 ## Stuck Recovery
 
-- `STK` (default 25): iterations before escape triggers (25 × 40 ms = 1 s)
+- `STK` (default 320 ms): time the front stays blocked before the escape triggers. Set in ms; it is converted with `ceil(STK / LMS)` ticks, so changing `LMS` does not change the time. `STL` (default 2000 ms, `0` = off) works the same for the stall escape. Before schema v15 both were tick counts (`STK 8`, `STL 50` at LMS 40); NVS values are converted once on load (ms = ticks × stored `LMS`). A nonzero `STK`/`STL` below `LMS` is rejected by `$SET` (`$NAK:invalid_settings`): it is almost certainly a leftover tick count (`STK=25` would be 25 ms). `0` keeps its meaning
+- Filters and decays defined per control tick (PID/tachometer/IMU EMAs, the wrong-direction decay, `WST` accumulation, `$RUN`/CSV dividers, PID hold) are anchored at the car's validated tuning period of **80 ms**: at `LMS 80` they are exactly as before, and `LMS 40` now reproduces the LMS-80 time behaviour (not the old LMS-40 per-tick behaviour)
 - Decrease for faster escape reaction, increase to avoid false triggers
 
 ## Track Learning
 
-For optimal lap times on a known track:
-
-1. `$TRK:CLEAR` — erase previous data
-2. `$TRK:START` then `$START` — drive one learning lap at moderate speed
-3. `$TRK:STOP` then `$STOP` — stop recording
-4. `$TRK:STATUS` — verify recorded points
-5. `$TRK:RACE` then `$START` — race using learned profile
-
-The learned profile stores speed and steering at each 10 cm segment,
-allowing anticipatory braking before turns.
+Not implemented in this firmware (no `$TRK` commands); see
+`docs/wifi-protocol.md`.
 
 ## Diagnostics
 

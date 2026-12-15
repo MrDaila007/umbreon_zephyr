@@ -1,0 +1,6 @@
+#pragma once
+
+#define ESP_GIT_HASH "@ESP_GIT_HASH@"
+#define ESP_CHANNEL "@ESP_CHANNEL@"
+#define ESP_DIRTY "@ESP_DIRTY@"
+#define ESP_CHANNEL_LABEL "@ESP_CHANNEL_LABEL@"

@@ -1,0 +1,21 @@
+# September review: implemented contracts
+
+[VERIFIED] C firmware on RP2350A Cortex-M33 / `rpi_pico2/rp2350a/m33`; Zephyr 4.4.0, SDK 1.0.0 GNU 14.3.0, C17, CMake/west. Host Linux x86_64, GCC host tests and Zephyr native_sim. No C++ code, exceptions or RTTI in this change. Build flags/configuration: `CMakeLists.txt`, `prj.conf`, `race.conf`, `Kconfig`, board overlays, `Makefile`; target builds use picolibc and static thread stacks. Source baseline: `5f8e377d4bd5d2a5fa7f77867f3f0bc220a4f21d`.
+
+## Contracts and ownership
+
+[VERIFIED] `src/control.c`: the priority-1 / 2048-byte timeout thread wakes on a semaphore and checks the current 500 ms manual deadline under the mode mutex. Command updates, neutralization and each actuator/PID commit serialize on that mutex. Generation changes invalidate work computed before STOP, expiry, rearm or recovery; control-only maneuver and navigation state is discarded before the next iteration. No sensor access, sleep, IMU operation, or telemetry occurs inside this mutex. Mode lock can acquire the settings lock through actuator operations; settings never acquires the mode lock.
+
+[VERIFIED] Low-voltage cutoff runs before driving logic and inhibits starts until its condition clears. START clears monitor. Recovery requests neutralize immediately, reject duplicates and motion starts, and are executed by control. Both manual and automatic recovery leave the car stopped. Ordinary idle preserves direct bench ESC commands. Long maneuver entry sets a fresh `now + 2000 ms` deadline. Protocol changes are defined in [wifi-protocol.md](../docs/wifi-protocol.md).
+
+[VERIFIED] `src/settings.c` owns live configuration. `settings_apply` and `settings_edit` hold the settings mutex while building and validating a candidate and publishing once, including the tachometer ISR filter. Readers copy snapshots. `settings_validation.c` contains production defaults, parsing, field metadata and final validation shared by command/menu/tests. Repeated keys retain last-value-wins; cross-field checks run after the complete command. Invalid input makes no live changes. NVS packed v10/v11/v12/v13 structs and versions are unchanged (92/106/112/128 bytes); loading strengthens actuator invariants in RAM without writing flash.
+
+[VERIFIED] `src/sensors.c` uses lock order operation → snapshot. Initialization, acquisition, recovery and scanning serialize complete driver operations. The later [independent acquisition contract](coder-sensor-acquisition.md) supersedes control-owned full/masked polling. Distances, online count, recovery flag and restart total publish under the short snapshot lock. Readers copy distances and never take the operation lock; no internal pointer escapes. Units, indices and 9999 sentinel remain unchanged.
+
+[VERIFIED] `src/wifi_status.c`: single UART receiver decodes locally, publishes one mutex-protected structure; screens take one copy per render. `src/imu.c` serializes driver fetch/channel, calibration, integration and reads. An unsuccessful sample invalidates the interval, and the next valid sample refreshes filtering without integration. The IMU mutex can acquire settings; no reverse lock order exists. `src/tachometer.c` uses the larger of pulse interval and pulse age, filtered fallback above 10 m/s, unchanged 500 ms stale cutoff and unsigned cycle subtraction.
+
+## Evidence and limits
+
+Production translation-unit host tests: `tests/test_maneuver.c`, `tests/test_settings.c`, `tests/test_sensors.c`, `tests/test_sensing.c`, `tests/test_wifi_status.c`; shared parser cases also run on native_sim. Device, clock, PWM, transport, NVS and OS boundaries are faked. Test outcomes, commands, artifact hashes and validated review matrix live in `tasks/TASK-001/coder-verification.md` and `coder-findings.md` (local task directory is ignored by existing Git info/exclude policy).
+
+[UNKNOWN] Actual timeout scheduling/PWM latency, physical neutralization, target stack high-water usage, real I2C recovery and NVS flash round trips. Cross-builds and host concurrency tests do not establish physical behavior. Hardware flashing/testing remains unauthorized and NOT RUN. Existing direct long-running bench test cancellation is outside this control-loop patch; see task DEFERRED.md.
