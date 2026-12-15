@@ -809,3 +809,46 @@ void test_refund_skipped_on_stay_paths_and_exhausted_attempts(void)
     TEST_ASSERT_FALSE(ota_refund_permitted(true, 3, 3) && ota_refund_due(OTA_RST_POWER, 31000, 30000));
     TEST_ASSERT_TRUE(ota_refund_permitted(false, 2, 3) && ota_refund_due(OTA_RST_POWER, 31000, 30000));
 }
+
+void test_intent_marker_rejects_garbage(void)
+{
+    ota_intent_t m;
+    ota_intent_make(&m, OTA_INTENT_VALIDATE_TIMEOUT);
+    TEST_ASSERT_TRUE(ota_intent_valid(&m));
+    ota_intent_t z = { 0, 0, 0 };
+    TEST_ASSERT_FALSE(ota_intent_valid(&z));
+    ota_intent_t ff = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
+    TEST_ASSERT_FALSE(ota_intent_valid(&ff));
+    ota_intent_t a = m; a.magic_inv = m.magic;       /* magic without its inverse */
+    TEST_ASSERT_FALSE(ota_intent_valid(&a));
+    ota_intent_t b = m; b.kind = 99;
+    TEST_ASSERT_FALSE(ota_intent_valid(&b));
+    ota_intent_t c = m; c.kind = OTA_INTENT_NONE;
+    TEST_ASSERT_FALSE(ota_intent_valid(&c));
+}
+
+void test_ext_reset_with_intent_counts_and_is_not_refunded(void)
+{
+    /* the observed hardware failure: esp_restart() reports EXT */
+    ota_rst_kind_t k = ota_classify_boot(true, OTA_RR_EXT);
+    TEST_ASSERT_EQUAL_INT(OTA_RST_OTHER, k);
+    TEST_ASSERT_FALSE(ota_refund_due(k, 600000, 30000));
+    /* without the marker EXT/POWERON/BROWNOUT stay refundable, panic/wdt count */
+    TEST_ASSERT_EQUAL_INT(OTA_RST_POWER, ota_classify_boot(false, OTA_RR_EXT));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_POWER, ota_classify_boot(false, OTA_RR_POWERON));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_POWER, ota_classify_boot(false, OTA_RR_BROWNOUT));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_OTHER, ota_classify_boot(false, OTA_RR_PANIC));
+    TEST_ASSERT_EQUAL_INT(OTA_RST_OTHER, ota_classify_boot(false, OTA_RR_WDT));
+}
+
+void test_timeout_restart_loop_reaches_rollback(void)
+{
+    ota_boot_rec_t rec = ota_boot_pending(SLOT0, 0, NULL), out;
+    for (int i = 1; i <= 3; i++) {
+        TEST_ASSERT_EQUAL_INT(OTA_BOOT_RUN_PENDING, ota_boot_decide(&rec, SLOT0, 3, &out));
+        TEST_ASSERT_FALSE(ota_refund_due(ota_classify_boot(true, OTA_RR_EXT), 120000, 30000));
+        rec = out;
+        TEST_ASSERT_EQUAL_UINT8(i, rec.attempts);
+    }
+    TEST_ASSERT_EQUAL_INT(OTA_BOOT_ROLLBACK, ota_boot_decide(&rec, SLOT0, 3, &out));
+}

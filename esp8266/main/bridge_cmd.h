@@ -24,3 +24,7 @@ bool bridge_cmd_is_espver(const char *data, uint16_t len);
  * 0 when the command is empty, contains CR/LF/NUL inside (would become
  * several car lines) or does not fit in cap. */
 uint16_t bridge_cmd_frame(const char *cmd, uint16_t len, char *out, uint16_t cap);
+
+/* True for exactly "#OTASTATE" (optional CR/LF): answered by the bridge with
+ * the one-line OTA boot diagnostic; never forwarded to the car. */
+bool bridge_cmd_is_otastate(const char *data, uint16_t len);

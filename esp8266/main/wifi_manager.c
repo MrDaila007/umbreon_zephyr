@@ -13,6 +13,7 @@
 #include "freertos/timers.h"
 #include "tcpip_adapter.h"
 #include "nvs_flash.h"
+#include "ota_boot.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -308,7 +309,7 @@ static void restart_task(void *arg)
 {
     (void)arg;
     vTaskDelay(pdMS_TO_TICKS(300));  /* give ACK time to drain UART TX buffer */
-    esp_restart();
+    ota_restart(OTA_INTENT_OTHER); /* marker: ESP8266 reports esp_restart as EXT */
 }
 
 void wifi_manager_set_credentials(const char *ssid, const char *pass)

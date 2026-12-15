@@ -467,3 +467,22 @@ bool ota_refund_permitted(bool rollback_stay, uint8_t attempts_at_boot, uint8_t 
 {
     return !rollback_stay && attempts_at_boot < max_attempts;
 }
+
+void ota_intent_make(ota_intent_t *m, ota_intent_kind_t kind)
+{
+    m->magic = OTA_INTENT_MAGIC;
+    m->kind = (uint32_t)kind;
+    m->magic_inv = ~OTA_INTENT_MAGIC;
+}
+
+bool ota_intent_valid(const ota_intent_t *m)
+{
+    return m->magic == OTA_INTENT_MAGIC && m->magic_inv == (uint32_t)~OTA_INTENT_MAGIC &&
+           m->kind > OTA_INTENT_NONE && m->kind <= OTA_INTENT_OTHER;
+}
+
+ota_rst_kind_t ota_classify_boot(bool intent_valid, ota_reset_reason_t reason)
+{
+    if (intent_valid) return OTA_RST_OTHER;
+    return ota_classify_reset(reason);
+}

@@ -196,12 +196,25 @@ SDK 3.4 has no application rollback, so the bridge implements it
   at the maximum and the image keeps running (no reboot loop).
 - **Every boot of a pending image is counted at start**, whatever the reset
   reason, so a bad image that browns out the rail still rolls back after 3 boots.
-  A power-type reset (power-on, reset pin, brownout; `ota_classify_reset`) is
-  then **refunded** by the validation task if that boot stays up 30 s
-  (`OTA_POWER_REFUND_MS`), validated or not. A fast crash loop never reaches 30 s
-  and is not refunded; a user switching the car off after minutes of uptime does
-  not burn attempts (a validated image is `VALID` anyway, so only an image that
-  stays unvalidated needs the refund).
+  **ESP8266 caveat (found on hardware):** `esp_restart()` is reported by the
+  chip as an *external* reset (ROM `rst cause:2`), and the SDK's
+  `get_reset_reason()` ignores the software hint, so `esp_reset_reason()` returns
+  `ESP_RST_EXT` for our own restarts too. Reset reason alone therefore cannot
+  separate "we restarted" from "power/reset pin". Fix: every restart in this
+  firmware goes through `ota_restart(kind)`, which first writes a **restart-intent
+  marker** to RTC no-init RAM (`.rtc_noinit`: magic, kind, inverse of magic, so
+  power-on garbage is never valid). `ota_boot_init` reads and clears it on every
+  boot. Marker valid: an intentional software restart, always a counted boot and
+  never refunded (validation timeout, store-exhausted, rollback, OTA reboot,
+  credential change). No marker: power-on, reset pin (`EXT`) and brownout are
+  **refunded** by the validation task if that boot stays up 30 s
+  (`OTA_POWER_REFUND_MS`); panic and watchdog resets stay counted. A fast crash
+  loop never reaches 30 s; a user switching the car off after minutes of uptime
+  does not burn attempts. The classification is the pure `ota_classify_boot`.
+- **Boot diagnostic:** the UART banner and the `#OTASTATE` reply (WS, answered by
+  the bridge, never forwarded; the car ignores `# ` lines from the ESP) carry
+  `# OTA: boot rst=<esp_reset_reason int> intent=<0|1> state=<0 valid|1 pending>
+  attempts=<n> slot=0x<offset>` (` bad` appended when the OTA record is unreadable).
 - The image becomes `VALID` when WiFi (STA connected with an IP, or the AP
   started; read live from `wifi_manager_is_up()`) **and** the HTTP server
   (listening socket bound, cleared if `listen` fails) have held continuously for

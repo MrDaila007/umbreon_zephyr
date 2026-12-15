@@ -123,3 +123,11 @@ void test_bridge_espver_exact(void)
     TEST_ASSERT_FALSE(bridge_cmd_is_espver("", 0));
     TEST_ASSERT_FALSE(bridge_cmd_is_espver("#WIFISTATUS", 11));
 }
+
+void test_bridge_otastate_exact(void)
+{
+    TEST_ASSERT_TRUE(bridge_cmd_is_otastate("#OTASTATE", 9));
+    TEST_ASSERT_TRUE(bridge_cmd_is_otastate("#OTASTATE\r\n", 11));
+    TEST_ASSERT_FALSE(bridge_cmd_is_otastate("#OTASTATEX", 10));
+    TEST_ASSERT_FALSE(bridge_cmd_is_otastate("#ESPVER", 7));
+}

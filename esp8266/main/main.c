@@ -60,6 +60,12 @@ void app_main(void)
     uart_send_str("# Board: Wemos D1 Mini / ESP8266 RTOS SDK\r\n");
     uart_send_str("# ESP: " ESP_VERSION_LABEL "\r\n");
     ESP_LOGI(TAG, "Bridge version %s", ESP_VERSION_LABEL);
+    {
+        static char diag[96];
+        ota_boot_diag(diag, sizeof(diag));
+        uart_send_str(diag);
+        uart_send_str("\r\n");
+    }
     if (ota_boot_rollback_note() != NULL) {
         uart_send_str(ota_boot_rollback_note());
         uart_send_str("\r\n");
