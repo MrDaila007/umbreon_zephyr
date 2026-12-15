@@ -1,11 +1,16 @@
 #include "http_server.h"
 #include "app_config.h"
 #include "web_ui.h"
+#include "ota_logic.h"
+#include "ota_update.h"
+#include "ota_key.h"
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -13,6 +18,19 @@
 #include <errno.h>
 
 static const char *TAG = "http";
+
+static volatile bool s_listening = false;
+static TaskHandle_t s_task = NULL;
+
+TaskHandle_t http_server_task_handle(void)
+{
+    return s_task;
+}
+
+bool http_server_is_listening(void)
+{
+    return s_listening;
+}
 
 /* ── Helpers ──────────────────────────────────────────────────────────────── */
 
@@ -41,9 +59,79 @@ static int read_request(int fd, char *buf, size_t buf_size)
     return pos;
 }
 
+static void send_error(int fd, int code, const char *reason, const char *msg)
+{
+    char out[160];
+    int n = snprintf(out, sizeof(out),
+        "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: %u\r\n"
+        "Connection: close\r\n\r\n%s\n", code, reason, (unsigned)strlen(msg) + 1U, msg);
+    if (n > 0 && (size_t)n < sizeof(out)) send(fd, out, (size_t)n, 0);
+}
+
+/* POST /ota: returns true when the request was an OTA one and was answered. */
+static bool try_ota(int fd, const char *req, int req_len)
+{
+    ota_request_t rq;
+    ota_parse_result_t pr = ota_parse_request(req, (size_t)req_len, &rq);
+    if (pr == OTA_PARSE_NOT_OTA) {
+        return false;
+    }
+    if (!ota_key_usable(ota_key())) { /* fail closed: no usable key, no OTA */
+        send_error(fd, 403, "Forbidden", "OTA disabled: no OTA_KEY configured");
+        return true;
+    }
+    switch (pr) {
+    case OTA_PARSE_NOT_OTA:
+        return false;
+    case OTA_PARSE_OK:
+        ota_handle_upload(fd, &rq, (const uint8_t *)req + rq.body_offset,
+                          (size_t)req_len - rq.body_offset);
+        break;
+    case OTA_PARSE_INCOMPLETE:
+        send_error(fd, 431, "Request Header Fields Too Large", "incomplete or oversized headers");
+        break;
+    case OTA_PARSE_NO_SHA:
+        send_error(fd, 400, "Bad Request", "X-SHA256 header required");
+        break;
+    case OTA_PARSE_NO_AUTH:
+        send_error(fd, 401, "Unauthorized", "X-OTA-Auth header required");
+        break;
+    case OTA_PARSE_NO_LENGTH:
+        send_error(fd, 411, "Length Required", "Content-Length required (no chunked)");
+        break;
+    default:
+        send_error(fd, 400, "Bad Request", "malformed request");
+        break;
+    }
+    return true;
+}
+
+/* Close after an error/short reply without losing it to a TCP reset: half-close
+ * the send side, then swallow what the client is still sending for a bounded
+ * time/size (a client streaming a firmware image would otherwise get an RST
+ * for unread data and may never see the 4xx). */
+#define DRAIN_MAX_BYTES  4096
+#define DRAIN_MAX_MS     1000
+static void close_after_reply(int fd)
+{
+    shutdown(fd, SHUT_WR);
+    struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    uint32_t start = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    char tmp[128];
+    int total = 0;
+    while (total < DRAIN_MAX_BYTES &&
+           (uint32_t)((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) - start) < DRAIN_MAX_MS) {
+        int n = recv(fd, tmp, sizeof(tmp), 0);
+        if (n <= 0) break;
+        total += n;
+    }
+    close(fd);
+}
+
 static const char RESP_405[] =
     "HTTP/1.1 405 Method Not Allowed\r\n"
-    "Allow: GET\r\n"
+    "Allow: GET, POST\r\n"
     "Content-Length: 0\r\n"
     "Connection: close\r\n"
     "\r\n";
@@ -75,7 +163,14 @@ static void http_server_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
-    listen(server_fd, 2); /* backlog 2: second browser tab queued */
+    if (listen(server_fd, 2) < 0) { /* backlog 2: second browser tab queued */
+        ESP_LOGE(TAG, "listen() failed: %d", errno);
+        s_listening = false;
+        close(server_fd);
+        vTaskDelete(NULL);
+        return;
+    }
+    s_listening = true;
     ESP_LOGI(TAG, "Listening on port %d", HTTP_PORT);
 
     size_t page_len = strlen(PAGE_HTML);
@@ -91,13 +186,23 @@ static void http_server_task(void *arg)
         int nd = 1;
         setsockopt(client_fd, IPPROTO_TCP, TCP_NODELAY, &nd, sizeof(nd));
 
-        char req[256];
+        static char req[HTTP_REQ_MAX]; /* HTTP task only; OTA headers need more than 256 */
         int req_len = read_request(client_fd, req, sizeof(req));
+
+        if (req_len > 0 && ota_is_nonce_request(req, (size_t)req_len)) {
+            ota_handle_nonce(client_fd);
+            close_after_reply(client_fd);
+            continue;
+        }
+        if (req_len > 0 && try_ota(client_fd, req, req_len)) {
+            close_after_reply(client_fd);
+            continue;
+        }
 
         /* Reject non-GET methods */
         if (req_len < 4 || memcmp(req, "GET ", 4) != 0) {
             send(client_fd, RESP_405, sizeof(RESP_405) - 1, 0);
-            close(client_fd);
+            close_after_reply(client_fd);
             continue;
         }
 
@@ -134,5 +239,5 @@ static void http_server_task(void *arg)
 
 void http_server_start(void)
 {
-    xTaskCreate(http_server_task, "http", STACK_HTTP, NULL, PRI_HTTP, NULL);
+    xTaskCreate(http_server_task, "http", STACK_HTTP, NULL, PRI_HTTP, &s_task);
 }

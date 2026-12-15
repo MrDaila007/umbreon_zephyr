@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* #WIFISTATUS / boot status block formatting (pure, host-tested, UMB-68). */
 
@@ -24,3 +25,13 @@
 int status_format(char *buf, size_t buflen, bool ap, const char *label,
                   const char *ssid_hex, const char *pass_hex, const char *ip,
                   int rssi);
+
+/* Heap suffix appended to the ESP label in the WS hello line and the #ESPVER
+ * reply: " heap=<free>/<min-ever-free>" (bytes). Older readers that treat the
+ * rest of the line as the label only see extra text after the version.
+ * Worst case: " heap=" 6 + 10 digits + "/" + 10 digits + NUL. */
+#define HEAP_SUFFIX_MAX 28
+
+/* Returns the length written, or -1 (buf set to "" when buflen > 0) when it
+ * does not fit. */
+int heap_suffix_format(char *buf, size_t buflen, uint32_t free_heap, uint32_t min_heap);

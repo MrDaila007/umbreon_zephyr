@@ -39,6 +39,10 @@ idf_component_register(
         "bridge_cmd.c"
         "status_format.c"
         "led_task.c"
+        "ota_logic.c"
+        "ota_key.c"
+        "ota_boot.c"
+        "ota_update.c"
         "web_ui.cpp"
     INCLUDE_DIRS
         "."
@@ -52,6 +56,8 @@ idf_component_register(
         log
         tcpip_adapter
         pthread
+        app_update
+        spi_flash
 )
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
   target_include_directories(${COMPONENT_LIB} PRIVATE

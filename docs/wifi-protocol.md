@@ -546,6 +546,16 @@ decimals and, for very small or large values, exponent form (`5e-05`).
 
 ---
 
+## Bridge extras (ESP only, not forwarded to the car)
+
+- The WS hello line and the `#ESPVER:<label>` reply end with
+  ` heap=<free>/<min-ever-free>` (bytes), appended in ESP 1.1.0.
+- `GET /ota/nonce` + `POST /ota` (HTTP, port 80) update the bridge firmware; they
+  need the OTA key and a single-use nonce, and `$STOP` is sent to the car (and
+  repeated about every second) for the whole upload. WS lines `# OTA: begin|ok, rebooting|failed: ...`
+  are broadcast and telemetry is paused during the upload.
+  See `esp8266/docs/ota.md`.
+
 ## Internal Bridge Protocol (Pico ↔ ESP)
 
 These messages are exchanged directly between the RP2350 (Pico) and the

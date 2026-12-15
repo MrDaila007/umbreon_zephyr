@@ -65,6 +65,14 @@ static TimerHandle_t     s_reconnect_timer = NULL;
 /* Track which SSID we're connected to (for status report) */
 static const char *s_connected_ssid = "";
 
+/* Live link state for OTA self-validation: AP started, or STA has an IP. */
+static volatile bool s_net_up = false;
+
+bool wifi_manager_is_up(void)
+{
+    return s_net_up;
+}
+
 /* ── Helpers ──────────────────────────────────────────────────────────────── */
 
 static void start_ap(void)
@@ -88,6 +96,7 @@ static void start_ap(void)
     ESP_ERROR_CHECK(esp_wifi_start());
 
     g_wifi_is_sta = false;
+    s_net_up = true;
     s_connected_ssid = AP_SSID;
     ESP_LOGI(TAG, "AP started: SSID=%s", AP_SSID);
 }
@@ -141,6 +150,7 @@ static esp_err_t wifi_event_handler(void *ctx, system_event_t *event)
 
     case SYSTEM_EVENT_STA_GOT_IP:
         g_wifi_is_sta = true;
+        s_net_up = true;
         ESP_LOGI(TAG, "Got IP: " IPSTR,
                  IP2STR(&event->event_info.got_ip.ip_info.ip));
         if (s_got_ip_sem) {
@@ -149,6 +159,9 @@ static esp_err_t wifi_event_handler(void *ctx, system_event_t *event)
         break;
 
     case SYSTEM_EVENT_STA_DISCONNECTED:
+        if (g_wifi_is_sta) {
+            s_net_up = false;
+        }
         if (g_wifi_is_sta) {
             /* Was connected, now lost — schedule reconnect */
             if (s_reconnect_timer) {
@@ -160,6 +173,7 @@ static esp_err_t wifi_event_handler(void *ctx, system_event_t *event)
         break;
 
     case SYSTEM_EVENT_AP_START:
+        s_net_up = true;
         ESP_LOGI(TAG, "AP mode started");
         break;
 

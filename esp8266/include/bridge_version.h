@@ -21,7 +21,7 @@
 #define ESP_CHANNEL_LABEL "dev+nogit"
 #endif
 
-#define ESP_VERSION "1.0.0"
+#define ESP_VERSION "1.1.0"
 /* "1.0.0 (abc1234)" and the full form "1.0.0 (abc1234) dev+dirty". */
 #define ESP_VERSION_HASH ESP_VERSION " (" ESP_GIT_HASH ")"
 #define ESP_VERSION_LABEL ESP_VERSION_HASH " " ESP_CHANNEL_LABEL

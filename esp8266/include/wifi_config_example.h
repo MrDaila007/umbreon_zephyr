@@ -29,3 +29,12 @@
 // Used when both STA networks fail, or in CFG_MODE_AP.
 #define AP_SSID   "Umbreon"
 #define AP_PASS   "12345678"   // min 8 chars for WPA2
+
+// ── OTA firmware update key ────────────────────────────────────────────────
+// Shared secret for `POST /ota`: the upload must carry
+// X-OTA-Auth = HMAC-SHA256(OTA_KEY, sha256(image)). Choose a long random value
+// (e.g. `openssl rand -hex 32`) and put the same value in the UMBREON_OTA_KEY
+// environment variable (or a key file) of tools/esp_ota.py.
+// While this is empty or still the placeholder below, OTA is DISABLED (403).
+// PLACEHOLDER - NOT A SECRET, replace it in your local wifi_config.h:
+#define OTA_KEY "CHANGE-ME-OTA-KEY"

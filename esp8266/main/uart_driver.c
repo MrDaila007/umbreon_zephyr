@@ -4,6 +4,7 @@
 #include "wifi_manager.h"
 #include "wifi_cipher.h"
 #include "bridge_cmd.h"
+#include "ota_logic.h"
 #include "status_format.h"
 
 #include "driver/uart.h"
@@ -100,9 +101,26 @@ static void drain_cmd_queue(void)
 {
     static cmd_t cmd;               /* UART task only */
     static char line[CMD_SIZE + 2]; /* "<cmd>\r\n" */
+    static ota_stop_timer_t ota_stop;
+
+    if (g_ota_active) {
+        /* Firmware upload in progress: nothing but $STOP reaches the car. Drop
+         * everything queued and re-assert $STOP about once a second. */
+        xQueueReset(g_cmd_queue);
+        uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+        if (ota_stop_due(&ota_stop, now, OTA_STOP_REASSERT_MS)) {
+            g_stop_pending = true;
+        }
+        send_pending_stop();
+        return;
+    }
+    ota_stop.armed = false;
 
     send_pending_stop();
     while (xQueueReceive(g_cmd_queue, &cmd, 0) == pdTRUE) {
+        if (g_ota_active) {
+            continue; /* an upload started while this loop ran: drop */
+        }
         send_pending_stop(); /* a STOP that arrived meanwhile goes first */
         /* Intercept $RSSI — respond with WiFi signal strength */
         if (cmd.len == 5 && memcmp(cmd.data, "$RSSI", 5) == 0) {

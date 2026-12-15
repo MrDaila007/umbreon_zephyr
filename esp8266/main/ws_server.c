@@ -4,6 +4,9 @@
 #include "app_config.h"
 #include "bridge_cmd.h"
 #include "bridge_version.h"
+#include "status_format.h"
+
+#include "esp_system.h"
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -17,6 +20,53 @@
 #include <errno.h>
 
 static const char *TAG = "ws";
+
+/* "<prefix><ESP label> heap=<free>/<min>" into out; the heap suffix is
+ * dropped if it does not fit. Returns the text length. */
+#define WS_HELLO_MAX 112
+
+static uint16_t format_with_heap(char *out, size_t cap, const char *prefix)
+{
+    int n = snprintf(out, cap, "%s%s", prefix, ESP_VERSION_LABEL);
+    if (n < 0 || (size_t)n >= cap) {
+        out[0] = '\0';
+        return 0;
+    }
+    char suffix[HEAP_SUFFIX_MAX];
+    int m = heap_suffix_format(suffix, sizeof(suffix), esp_get_free_heap_size(),
+                               esp_get_minimum_free_heap_size());
+    if (m > 0 && (size_t)(n + m) < cap) {
+        memcpy(out + n, suffix, (size_t)m + 1);
+        n += m;
+    }
+    return (uint16_t)n;
+}
+
+/* ── Announce queue (status lines from other tasks) ───────────────────────── */
+
+typedef struct {
+    char    text[WS_ANN_MAX];
+    uint8_t len;
+} ws_ann_t;
+
+static QueueHandle_t s_ann_queue = NULL;
+
+void ws_announce_init(void)
+{
+    s_ann_queue = xQueueCreate(4, sizeof(ws_ann_t));
+}
+
+void ws_announce(const char *text)
+{
+    if (s_ann_queue == NULL) return;
+    ws_ann_t a;
+    size_t n = strlen(text);
+    if (n > WS_ANN_MAX - 1) n = WS_ANN_MAX - 1;
+    memcpy(a.text, text, n);
+    a.text[n] = '\0';
+    a.len = (uint8_t)n;
+    xQueueSend(s_ann_queue, &a, 0);
+}
 
 /* ── Client registry ──────────────────────────────────────────────────────── */
 
@@ -172,10 +222,10 @@ static void ws_server_task(void *arg)
                         fcntl(client_fd, F_SETFL, 0); /* blocking for handshake */
                         if (ws_do_handshake(client_fd) == 0) {
                             ws_add_client(client_fd);
-                            const char *welcome =
-                                "# Umbreon WiFi Bridge \xe2\x80\x94 connected, ESP="
-                                ESP_VERSION_LABEL;
-                            ws_send_text(client_fd, welcome, (uint16_t)strlen(welcome));
+                            char welcome[WS_HELLO_MAX];
+                            uint16_t wl = format_with_heap(welcome, sizeof(welcome),
+                                "# Umbreon WiFi Bridge \xe2\x80\x94 connected, ESP=");
+                            ws_send_text(client_fd, welcome, wl);
                             fcntl(client_fd, F_SETFL, O_NONBLOCK);
                         } else {
                             close(client_fd);
@@ -207,10 +257,14 @@ static void ws_server_task(void *arg)
                     } else if (frame_len > 0) {
                         if (bridge_cmd_is_stop(frame_buf, frame_len)) {
                             g_stop_pending = true; /* bypasses the queue */
+                        } else if (g_ota_active) {
+                            /* firmware upload in progress: nothing reaches the car */
+                            g_cmd_drops++;
                         } else if (bridge_cmd_is_espver(frame_buf, frame_len)) {
                             /* bridge-local query: answer this client only */
-                            const char *ver = "#ESPVER:" ESP_VERSION_LABEL;
-                            ws_send_text(fd, ver, (uint16_t)strlen(ver));
+                            char ver[WS_HELLO_MAX];
+                            uint16_t vl = format_with_heap(ver, sizeof(ver), "#ESPVER:");
+                            ws_send_text(fd, ver, vl);
                         } else {
                             static cmd_t cmd; /* WS task only: keep it off the stack */
                             cmd.len = frame_len;
@@ -225,11 +279,21 @@ static void ws_server_task(void *arg)
             }
         } while (0);
 
+        /* ── Announce lines from other tasks (OTA status): sent here only ─ */
+        if (s_ann_queue != NULL) {
+            ws_ann_t a;
+            while (xQueueReceive(s_ann_queue, &a, 0) == pdTRUE) {
+                ws_broadcast(a.text, a.len);
+            }
+        }
+
         /* ── Drain broadcast queue → send to all WS clients ─────────────── */
         {
             uart_line_t msg;
             while (xQueueReceive(g_line_queue_ws, &msg, 0) == pdTRUE) {
-                ws_broadcast(msg.data, msg.len);
+                /* telemetry fan-out is paused during an OTA upload: it costs
+                 * lwIP buffers the upload needs; lines are discarded */
+                if (!g_ota_active) ws_broadcast(msg.data, msg.len);
             }
         }
     }

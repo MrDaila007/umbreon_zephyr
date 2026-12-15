@@ -91,6 +91,14 @@ Default serial port is `/dev/ttyUSB0`. To use a different port:
 idf.py -p /dev/ttyACM0 flash
 ```
 
+### Switching to the two-OTA partition table / WiFi updates
+
+The first flash with the two-OTA table must be a full serial flash (`make flash`
+writes bootloader, partition table, otadata and app). If a local `sdkconfig`
+exists from the older single-app build, move it to the Trash so
+`sdkconfig.defaults` is applied again. Later updates: `make ota`. Details in
+[ota.md](ota.md).
+
 ### Monitor
 
 ```bash

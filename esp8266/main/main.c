@@ -13,6 +13,7 @@
 #include "http_server.h"
 #include "ws_server.h"
 #include "led_task.h"
+#include "ota_boot.h"
 
 static const char *TAG = "main";
 
@@ -29,16 +30,23 @@ volatile bool        g_wifi_is_sta     = false;
 volatile bool        g_stop_pending    = false;
 volatile uint32_t    g_cmd_drops       = 0;
 volatile uint32_t    g_ws_frame_drops  = 0;
+volatile bool        g_ota_active      = false;
 
 /* ── Entry point ──────────────────────────────────────────────────────────── */
 
 void app_main(void)
 {
+    /* 0. OTA boot bookkeeping first: counts the boot of a pending image and
+     *    rolls back to the previous slot (and reboots) when it keeps failing */
+    ota_boot_init();
+    ota_validate_start();
+
     /* 1. Create inter-task queues BEFORE uart_driver_init() because
      *    uart_task starts immediately and accesses g_cmd_queue */
     g_line_queue_ws     = xQueueCreate(Q_LINE_DEPTH, sizeof(uart_line_t));
     g_cmd_queue         = xQueueCreate(Q_CMD_DEPTH,  sizeof(cmd_t));
     g_ws_clients_mutex  = xSemaphoreCreateMutex();
+    ws_announce_init();
 
     if (!g_line_queue_ws || !g_cmd_queue || !g_ws_clients_mutex) {
         uart_send_str("# FATAL: queue/semaphore creation failed!\r\n");
@@ -52,6 +60,10 @@ void app_main(void)
     uart_send_str("# Board: Wemos D1 Mini / ESP8266 RTOS SDK\r\n");
     uart_send_str("# ESP: " ESP_VERSION_LABEL "\r\n");
     ESP_LOGI(TAG, "Bridge version %s", ESP_VERSION_LABEL);
+    if (ota_boot_rollback_note() != NULL) {
+        uart_send_str(ota_boot_rollback_note());
+        uart_send_str("\r\n");
+    }
 
     /* 3. Start LED task — shows CONNECTING state during WiFi init */
     g_led_state = LED_STATE_CONNECTING;

@@ -64,3 +64,8 @@ extern volatile uint32_t g_ws_frame_drops;
 
 /* WiFi mode flag (set once by wifi_manager, read for #WIFISTATUS) */
 extern volatile bool g_wifi_is_sta;
+
+/* OTA upload in progress (set by the HTTP task, read by the WS task): WS
+ * telemetry fan-out is paused and client commands other than $STOP are
+ * dropped so the car cannot be driven while the image is written. */
+extern volatile bool g_ota_active;
