@@ -1,8 +1,8 @@
 ---
 tags: [decision, esp8266, security, operations]
 date: 2026-12-15
-status: proposed
-decided_by: "recorded from the implemented state (UMB-69, UMB-70); owner confirmation [UNKNOWN]"
+status: accepted
+decided_by: "owner, 2026-12-15 (the flash-via-RP path is accepted as the backup but stays untested until GP20/GP21 are soldered, see Q13)"
 ---
 
 # ADR-006: ESP firmware update paths (WiFi OTA primary, flash via RP as backup, FTDI as recovery)
