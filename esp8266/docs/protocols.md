@@ -52,6 +52,7 @@ Command the bridge answers itself (not sent to the car):
 |---------------------|------------------|
 | `$RSSI` | `$RSSI:<dBm>` of the ESP's WiFi link |
 | `#ESPVER` | `#ESPVER:<label> heap=<free>/<min>` (bytes; the heap suffix was appended in 1.1.0), sent to the asking client only (answered in the WebSocket task, never queued or forwarded to the car) |
+| `#OTASTATE` | `# OTA: boot rst=<n> intent=<0 or 1> state=<0 valid, 1 pending> attempts=<n> slot=0x<offset>` (` bad` appended if the OTA record is unreadable), asking client only, never forwarded to the car. Dropped while an upload runs. See [ota.md](ota.md#watching-the-update-otastate) |
 
 ## HTTP server (port 80)
 

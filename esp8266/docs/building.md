@@ -56,6 +56,11 @@ Edit `include/wifi_config.h` with your credentials:
 
 > **Note**: `wifi_config.h` is git-ignored. Never commit credentials.
 
+`wifi_config.h` also holds the OTA key (`#define OTA_KEY "..."`). Without a
+real value OTA answers `403` (see [ota.md](ota.md#threat-model)). Set it to a
+long random value, keep the same value in a key file readable only by you or
+in `UMBREON_OTA_KEY`, and do not read, paste or share either file.
+
 ## Build Commands
 
 All commands use the `Makefile` wrapper around `idf.py`:
@@ -100,6 +105,21 @@ SDK boot-loops on it (see [ota.md](ota.md)). If a local `sdkconfig`
 exists from the older single-app build, move it to the Trash so
 `sdkconfig.defaults` is applied again. Later updates: `make ota`. Details in
 [ota.md](ota.md).
+
+### Update over WiFi (after the first flash)
+
+Join the `Umbreon` AP, then:
+
+```bash
+cd esp8266
+UMBREON_OTA_KEY=<key> make ota           # or: make ota OTA_KEY_FILE=<path to key file>
+# optional: OTA_HOST=192.168.4.1 OTA_IMAGE=build/umbreon_esp_web.bin
+```
+
+Watch the update and the rollback state over WebSocket with `#OTASTATE`
+(see [ota.md](ota.md#watching-the-update-otastate)). Do not leave the FTDI
+(USB-UART) attached to the ESP when you want to test the car link: it drives
+the same UART0 lines and the car gets no replies.
 
 ### Monitor
 
@@ -148,7 +168,7 @@ Key settings in `sdkconfig.defaults`:
 | Log level | ERROR | UART0 is the car link; logs must not reach the car |
 | Flash size | 2 MB | Wemos D1 Mini default |
 | Flash mode | DIO | Compatible with most boards |
-| Partition | Single-app | No OTA |
+| Partition table | Two OTA slots | WiFi update (`make ota`), see [ota.md](ota.md); needs a one-time NVS erase on the first flash |
 | UART console | UART0 (GPIO1/3) | `ESP_LOG` output |
 
 To customize:
@@ -191,15 +211,15 @@ export IDF_PATH=~/ESP8266_RTOS_SDK
 source $IDF_PATH/export.sh
 ```
 
-## CI (self-hosted)
+## CI
 
-Workflow [`.github/workflows/build.yml`](../.github/workflows/build.yml) использует тот же self-hosted runner, что и прошивка Pico (`runs-on: [self-hosted, linux, embedded]`).
+Workflow [`.github/workflows/esp8266.yml`](../../.github/workflows/esp8266.yml) (корень репозитория) запускается на GitHub-hosted раннерах `ubuntu-24.04` (коммит `567999b`): job `test-host` выполняет `make test`, job `build` собирает прошивку с чистым ESP8266 RTOS SDK и загружает `firmware-bin`. Прежний self-hosted вариант ниже сохранён как справка для локального раннера.
 
-На машине раннера должны быть установлены **ESP8266 RTOS SDK** и **Xtensa toolchain** по разделу [Prerequisites](#prerequisites) выше: каталог `~/ESP8266_RTOS_SDK`, `./install.sh` из SDK, чтобы `Makefile` находил `idf.py` и `~/.espressif/tools/xtensa-lx106-elf/...`. Job `test-host` ( `make test` ) нужен только `cmake` и компилятор хоста; job `build` вызывает `make all`.
+На self-hosted машине должны быть установлены **ESP8266 RTOS SDK** и **Xtensa toolchain** по разделу [Prerequisites](#prerequisites) выше: каталог `~/ESP8266_RTOS_SDK`, `./install.sh` из SDK, чтобы `Makefile` находил `idf.py` и `~/.espressif/tools/xtensa-lx106-elf/...`. Job `test-host` (`make test`) нужен только `cmake` и компилятор хоста; job `build` вызывает `make all`.
 
 Пошаговая настройка общего раннера (Proxmox, Zephyr + ESP8266, два репозитория): в соседнем проекте **umbreon_zephyr** файл `docs/self-hosted-ci.md`, раздел **§3.6 ESP8266 RTOS SDK** и подраздел **«Один раннер на Zephyr и ESP8266»**.
 
-В CI перед `source export.sh` задайте **`export IDF_PATH="$HOME/ESP8266_RTOS_SDK"`** и не включайте **`set -u`** в том же шаге до `source`, иначе Bash может выдать `IDF_PATH: unbound variable` (см. `.github/workflows/build.yml`).
+В CI перед `source export.sh` задайте **`export IDF_PATH="$HOME/ESP8266_RTOS_SDK"`** и не включайте **`set -u`** в том же шаге до `source`, иначе Bash может выдать `IDF_PATH: unbound variable` (см. `.github/workflows/esp8266.yml`).
 
 Если **`export.sh`** падает после **`pkg_resources`** / **`check_python_dependencies`**, при этом **`pip list`** уже показывает **setuptools**, откатите версию: скрипты ESP8266 RTOS SDK ожидают старый **`import pkg_resources`**; **setuptools 82** в сочетании с Python 3.12 часто даёт ту же ошибку даже при установленном пакете. На раннере:
 
@@ -209,4 +229,4 @@ python3 -m pip install -U 'pip' 'setuptools>=69,<82'
 source ~/ESP8266_RTOS_SDK/export.sh
 ```
 
-В CI см. **Build firmware** в `.github/workflows/build.yml`.
+В CI см. **Build firmware** в `.github/workflows/esp8266.yml`.

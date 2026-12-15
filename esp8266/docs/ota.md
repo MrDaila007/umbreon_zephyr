@@ -102,6 +102,20 @@ runs from either slot (the app is linked for `APP_OFFSET & 0xFFFFF`).
 `OTA_KEY` must be set in `wifi_config.h` before this build, otherwise OTA stays
 disabled (403).
 
+## Before the first flash: backup and secrets
+
+Take a full backup first (`esptool.py read_flash 0 0x200000 backup.bin`). **The
+backup contains the WiFi password(s) and the OTA key** (both are compiled into
+the image, and NVS holds saved WiFi settings). Keep it out of git (`*.bin` is
+ignored here, but do not rely on that), do not attach it to tickets or chats and
+do not share it. The same applies to any `build/*.bin` made from your local
+`wifi_config.h`.
+
+**Never leave the FTDI attached when you test the car link.** It is wired to the
+same UART0 lines as the car: `$GET` over WiFi gets no reply (T-20261214-02: no reply with the FTDI attached;
+T-20261214-03: `$GET` returned the full `$CFG` after the FTDI was removed).
+Attach it only to flash or recover, then unplug it.
+
 ## Updating
 
 ```bash
@@ -120,6 +134,27 @@ passed. Socket timeout is 120 s (the first upload hashes the running slot and
 erases the target). The key is only read from `UMBREON_OTA_KEY` or `--key-file`,
 never from arguments, and is never printed.
 
+### Watching the update (`#OTASTATE`)
+
+Open a WebSocket to `ws://192.168.4.1:81/` and send `#OTASTATE` (any client that
+speaks WS works, for example the web UI debug console). The bridge answers that
+client only:
+
+```text
+# OTA: boot rst=2 intent=1 attempts=1 state=1 slot=0x110000
+```
+
+Read it as: `state=1` pending (not yet validated), `attempts` counted boots of
+this pending image, `slot` the running slot (`0x10000` = ota_0, `0x110000` =
+ota_1), `intent=1` the last restart was a deliberate software restart. After
+about 10 s of healthy WiFi and HTTP the state becomes `0` (valid). Verified
+sequence on hardware (T-20261215-03): a broken image booted three times
+(`attempts=1/2/3`, about 2 min apart), then the bridge was back on the old slot
+with `state=0`. While an upload is running the query is dropped; the
+`# OTA: begin|ok, rebooting|failed: ...` lines are broadcast instead. With the
+FTDI attached the same line is on the UART banner at 74880 baud (capture was
+unreliable, T-20261215-03, so prefer `#OTASTATE`).
+
 Raw protocol (any client):
 
 1. `GET /ota/nonce` returns 32 hex digits (16 random bytes), valid 30 s.
@@ -134,6 +169,7 @@ refused with `413` before anything is touched.
 ### Server behaviour
 
 1. `400`/`401`/`411` for missing or malformed `Content-Length`, `X-SHA256`,
+   (`431` for incomplete or oversized request headers),
    `X-OTA-Auth`. Then the gate: `403` no usable `OTA_KEY`, `503` OTA state
    unreadable, `403` nonce missing/expired/reused, `403` bad auth, `409` running
    image still pending or another update running.
@@ -285,6 +321,13 @@ SDK 3.4 has no application rollback, so the bridge implements it
   validation are not rolled back.
 
 ## Recovery
+
+Order of preference: WiFi OTA, then flashing through the car's RP2350
+(`make esp-flash-rp` from the car repo root, optional, two wires, bench
+firmware only, not soldered and never run on hardware as of 2026-12-15, see
+[../../docs/esp-flash-via-rp.md](../../docs/esp-flash-via-rp.md)), then the FTDI
+on the ESP USB/UART. The reasoning is in
+[ADR-006](../../docs/decisions/ADR-006%20ESP%20firmware%20update%20paths.md).
 
 Any state can be recovered over serial: reflash everything with
 `make flash` (full flash, see above; this also resets `otadata` to slot

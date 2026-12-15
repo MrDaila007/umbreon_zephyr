@@ -132,14 +132,15 @@ ESP8266 has ~80 KB of user RAM. Total usage is well within budget.
 
 | Resource | Size |
 |----------|------|
-| SDK + bootloader | ~1.2 MB |
-| Application binary | ~250 KB |
-| PAGE_HTML (web UI) | ~25 KB |
-| **Total** | ~1.5 MB of 2 MB |
+| Bootloader, partition table, NVS, otadata, phy_init | up to 0x10000 (64 KB) |
+| ota_0 (application slot) | 0xF0000 (960 KB) |
+| ota_1 (second slot, WiFi update target) | 0xF0000 (960 KB) |
+| Application image today | about 527 KiB (`build/umbreon_esp_web.bin`, 539 488 B in T-20261215-04), includes the embedded web page (`PAGE_HTML`) |
+| **Layout** | 2 MB flash, see [ota.md](ota.md#first-flash-serial-once) |
 
 ## Design Principles
 
-- **No dynamic allocation**: All buffers are stack-allocated or statically sized. No heap fragmentation.
+- **Almost no dynamic allocation**: telemetry and command buffers are static. The only regular heap use is the OTA upload (one 1 KB block plus a SHA-256 context, freed afterwards) and the SDK/lwIP itself. Free and minimum free heap are reported in the WS hello and `#ESPVER` (about 46 KB free, 35.7 to 46 KB minimum on 1.1.0, [VERIFIED: T-20261215-01, -03]).
 - **Non-blocking telemetry**: Queue drops preferred over blocking the UART task.
 - **Graceful degradation**: WiFi falls back STA1 -> STA2 -> AP. Network failures don't affect UART.
 - **Flash-resident UI**: Web page stored in `.rodata` (flash), not copied to RAM.

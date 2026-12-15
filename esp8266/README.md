@@ -55,6 +55,12 @@ slot still matches its stored SHA-256 (otherwise it stays put). Anyone on the AP
 can reach the endpoint, the key is what protects it; a key holder can still
 flash an older image (no downgrade protection). Full procedure, threat model and recovery: [docs/ota.md](docs/ota.md).
 
+- Key: `OTA_KEY` in the git-ignored `include/wifi_config.h`; the same value in `UMBREON_OTA_KEY` or `make ota OTA_KEY_FILE=<file>`. Never read, commit or share either.
+- Watch the state: send `#OTASTATE` over WebSocket (port 81); the answer shows slot, pending/valid and boot attempts ([docs/ota.md](docs/ota.md#watching-the-update-otastate)).
+- **ESP flash backups (`esptool.py read_flash`) contain the WiFi password and the OTA key: never commit or share them.**
+- **Never leave the FTDI attached when testing the car link**: it shares the ESP UART0 with the car and the car stops answering. Attach it only to flash or recover.
+- Recovery order: WiFi OTA, then the optional flash through the car's RP2350 (`make esp-flash-rp` in the car repo, [../docs/esp-flash-via-rp.md](../docs/esp-flash-via-rp.md)), then the FTDI.
+
 ### Run Tests
 
 ```bash
@@ -63,7 +69,7 @@ make test       # Host-side unit tests (no hardware needed)
 
 ### CI
 
-Self-hosted GitHub Actions (labels `self-hosted`, `linux`, `embedded`) — см. [`.github/workflows/build.yml`](.github/workflows/build.yml) и [docs/building.md](docs/building.md#ci-self-hosted).
+GitHub Actions on GitHub-hosted `ubuntu-24.04` runners: [`.github/workflows/esp8266.yml`](../.github/workflows/esp8266.yml) (host tests and firmware build); see [docs/building.md](docs/building.md#ci).
 
 ## Project Structure
 
