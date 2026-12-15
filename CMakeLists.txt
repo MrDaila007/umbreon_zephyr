@@ -109,6 +109,8 @@ target_sources(app PRIVATE
     src/i2c_bus_recover.c
     src/imu.c
     src/wifi_cmd.c
+    src/esp_ctl.c
+    src/esp_ctl_logic.c
     src/line_rx.c
     src/cmd_parse.c
     src/tx_ring.c
@@ -145,3 +147,6 @@ target_sources(app PRIVATE
 
 # Bench-only $FI commands (race.conf: CONFIG_APP_FAULT_INJECTION=n).
 target_sources_ifdef(CONFIG_APP_FAULT_INJECTION app PRIVATE src/fault_inject.c)
+
+# Bench-only ESP8266 flash bridge ($ESPFLASH/$ESPRST over UART0). Never in race.
+target_sources_ifdef(CONFIG_APP_ESP_FLASH_BRIDGE app PRIVATE src/esp_flash_bridge.c src/bridge_ring.c)

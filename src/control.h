@@ -50,3 +50,10 @@ bool control_bench_servo(int value);
 /* $SRVCAL (CONFIG_APP_SERVO_CAL): like control_bench_servo() but the angle
  * is 0..180, not MNP..XNP. Caller validates the range. */
 bool control_bench_servo_cal(int angle);
+
+/* Bench ESP flash bridge: succeeds only while the car is idle (see
+ * control.c) and then makes control_is_ready() false, so every start, drive,
+ * raw output, test and recovery request is refused, until
+ * control_flash_unlock(). The control thread and watchdog keep running. */
+bool control_try_flash_lock(void);
+void control_flash_unlock(void);

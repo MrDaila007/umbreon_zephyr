@@ -12,6 +12,8 @@ SRC_DIR      ?= $(CURDIR)
 MOUNT_POINT  ?= /media/$(USER)/RP2350
 SERIAL_PORT  ?= /dev/ttyACM0
 PROBE_UART   ?= /dev/ttyACM0
+ESP_FLASH_ARGS ?= esp8266/build/flash_args
+ESP_FLASH_EXTRA ?=
 UART0_PORT   ?= /dev/ttyUSB0
 BAUD         ?= 115200
 # Optional override; empty retains the Kconfig default (10 ms).
@@ -44,7 +46,7 @@ FW_CHANNEL_ARG ?= -DFW_CHANNEL=dev
 .PHONY: build-stable build-stable-pico2w check-stable setup install-hooks build build-race build-bench build-usb build-hil \
 	build-pico2w build-bench-pico2w build-usb-pico2w build-hil-pico2w flash-pico2w \
 	flash flash-probe flash-stlink monitor monitor-uart0 monitor-probe clean test test-host test-ztest \
-	hil-deps hil-real hil-sim hil-dual hil-smoke hil-endurance hil-motor wifi-run-log check-ui check-ui-dashboard check-ui-screens \
+	esp-flash-rp hil-deps hil-real hil-sim hil-dual hil-smoke hil-endurance hil-motor wifi-run-log check-ui check-ui-dashboard check-ui-screens \
 	version-show version-bump version-patch version-minor version-major
 
 setup:
@@ -95,10 +97,11 @@ build-race:
 	cd $(ZEPHYR_DIR) && \
 	west build -b $(BOARD) -d $(BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=ON $(SENSOR_POLL_ARG) $(FW_CHANNEL_ARG)
 
+# Bench builds carry the ESP flash bridge ($ESPFLASH/$ESPRST); race builds never.
 build-bench:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \
 	cd $(ZEPHYR_DIR) && \
-	west build -b $(BOARD) -d $(BENCH_BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=OFF $(SENSOR_POLL_ARG) $(FW_CHANNEL_ARG)
+	west build -b $(BOARD) -d $(BENCH_BUILD_DIR) --pristine always $(SRC_DIR) -- -DRACE_BUILD=OFF -DCONFIG_APP_ESP_FLASH_BRIDGE=y $(SENSOR_POLL_ARG) $(FW_CHANNEL_ARG)
 
 build-usb:
 	source $(ZEPHYR_DIR)/.venv/bin/activate && \
@@ -147,6 +150,11 @@ monitor-probe:
 
 monitor-uart0:
 	minicom -D $(UART0_PORT) -b $(BAUD)
+
+# Flash the ESP8266 through the car's RP2350 (needs GP20/GP21 wires and a
+# bench firmware; see docs/esp-flash-via-rp.md). Refuses /dev/ttyUSB0.
+esp-flash-rp:
+	$(PYTHON_BIN) tools/esp_flash_via_rp.py --port $(PROBE_UART) --flash-args $(ESP_FLASH_ARGS) $(ESP_FLASH_EXTRA)
 
 test:
 	$(MAKE) -C tests test

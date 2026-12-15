@@ -324,6 +324,23 @@ config APP_WIFI_DEBUG_UART_MIRROR
 	  written synchronously to UART0. This is useful for bench debugging but
 	  can add milliseconds of latency to each RUN control-loop tick.
 
+config APP_ESP_FLASH_BRIDGE
+	bool "Bench ESP8266 flash bridge ($ESPFLASH) and $ESPRST on UART0"
+	depends on APP_DEBUG_UART_CMD
+	default n
+	help
+	  $ESPFLASH (UART0 console only, car idle only) puts the ESP8266 into
+	  its ROM serial bootloader through the optional GP20 (RST) / GP21
+	  (D3 = GPIO0) wires and turns the car into a transparent UART0 <->
+	  UART1 byte bridge at 115200 so esptool can flash the ESP through the
+	  Debug Probe. The bridge ends after 45 s of silence (60 s if the host
+	  never starts, 5 min absolute cap), resets the ESP and restores the
+	  normal protocol. $ESPRST resets the ESP without flashing. Motion is
+	  refused for the whole session.
+	  Bench only: race.conf sets n; the race image contains none of this
+	  (the idle-released RST/D3 pins in src/esp_ctl.c are in every build).
+	  See docs/esp-flash-via-rp.md. tools/esp_flash_via_rp.py drives it.
+
 endmenu
 
 endmenu

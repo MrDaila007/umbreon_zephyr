@@ -31,7 +31,8 @@ Car pins are the same on both boards. On Pico 2W, GP23, GP24, GP25 and GP29 belo
 | GP17 | UART0 RX | Debug console |
 | GP18 | GPIO | Piezo buzzer |
 | GP19 | GPIO | Menu encoder button, pull-up, active low |
-| GP20 | GPIO | Unused |
+| GP20 | GPIO (optional) | ESP8266 `RST`, open-drain: only pulled low (see [esp-flash-via-rp.md](esp-flash-via-rp.md)) |
+| GP21 | GPIO (optional) | ESP8266 `D3` (GPIO0), open-drain: only pulled low; header pins 26/27 |
 | GP22 | GPIO | Menu encoder CLK, pull-up, active low |
 | GP26 | ADC ch0 | Battery (18 kΩ / 10 kΩ divider) |
 
@@ -128,6 +129,18 @@ Indices match the XSHUT power-on sequence and devicetree order.
 - Acts as transparent serial-to-WiFi bridge
 - No AT commands — firmware on ESP handles TCP/WiFi
 - All robot commands and telemetry pass through this link
+- Optional backup flashing path through the RP2350: GP20 -> ESP `RST`,
+  GP21 -> ESP `D3` (GPIO0), plus the existing GND; both pins are released
+  (no pull, input buffer off) at boot in every build. Wiring, procedure and
+  recovery: [esp-flash-via-rp.md](esp-flash-via-rp.md)
+
+```text
+Pico GP4  (pin 6)  --TX---> D1 Mini RX      (existing)
+Pico GP5  (pin 7)  <--RX--- D1 Mini TX      (existing)
+Pico GND           ------- D1 Mini G        (existing)
+Pico GP20 (pin 26) -------> D1 Mini RST     (optional, open-drain)
+Pico GP21 (pin 27) -------> D1 Mini D3      (optional, open-drain)
+```
 
 ## Debug Console
 
