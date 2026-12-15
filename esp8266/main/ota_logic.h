@@ -333,3 +333,34 @@ ota_exhaust_action_t ota_exhaust_action(bool boot_counter_persisted, bool heal_m
  * the boot switch failed) and when the attempts were already at the maximum at
  * boot: refunding there would delay a needed rollback retry by a boot. */
 bool ota_refund_permitted(bool rollback_stay, uint8_t attempts_at_boot, uint8_t max_attempts);
+
+/* ── Restart intent marker ──────────────────────────────────────────────────
+ * On the ESP8266 esp_restart() is reported by the hardware as an EXTERNAL
+ * reset (ROM "rst cause:2"; get_reset_reason() ignores the software hint), so
+ * esp_reset_reason() cannot tell our own restarts from a reset-pin/power event.
+ * Before every restart we issue, a marker is left in RTC no-init RAM; the next
+ * boot reads and clears it. Power-on garbage never validates (magic plus its
+ * bitwise inverse). */
+#define OTA_INTENT_MAGIC 0x4F544152u /* "OTAR" */
+
+typedef enum {
+    OTA_INTENT_NONE = 0,
+    OTA_INTENT_VALIDATE_TIMEOUT,
+    OTA_INTENT_STORE_EXHAUSTED,
+    OTA_INTENT_ROLLBACK,
+    OTA_INTENT_OTA_REBOOT,
+    OTA_INTENT_OTHER,       /* non-OTA restarts (credential change) */
+} ota_intent_kind_t;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t kind;          /* ota_intent_kind_t */
+    uint32_t magic_inv;     /* ~magic */
+} ota_intent_t;
+
+void ota_intent_make(ota_intent_t *m, ota_intent_kind_t kind);
+bool ota_intent_valid(const ota_intent_t *m);
+
+/* Classify a boot: a valid intent marker means our own software restart (a
+ * real boot, never refunded) whatever the chip reports (EXT on ESP8266). */
+ota_rst_kind_t ota_classify_boot(bool intent_valid, ota_reset_reason_t reason);

@@ -124,6 +124,9 @@ extern void test_user_power_cycling_a_stable_pending_image_never_rolls_back(void
 extern void test_nonce_issue_is_rate_limited_but_still_replaces(void);
 extern void test_exhausted_retries_restart_only_when_the_counter_persisted(void);
 extern void test_refund_skipped_on_stay_paths_and_exhausted_attempts(void);
+extern void test_ext_reset_with_intent_counts_and_is_not_refunded(void);
+extern void test_intent_marker_rejects_garbage(void);
+extern void test_timeout_restart_loop_reaches_rollback(void);
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -258,5 +261,8 @@ int main(void)
     RUN_TEST(test_nonce_issue_is_rate_limited_but_still_replaces);
     RUN_TEST(test_exhausted_retries_restart_only_when_the_counter_persisted);
     RUN_TEST(test_refund_skipped_on_stay_paths_and_exhausted_attempts);
+    RUN_TEST(test_ext_reset_with_intent_counts_and_is_not_refunded);
+    RUN_TEST(test_intent_marker_rejects_garbage);
+    RUN_TEST(test_timeout_restart_loop_reaches_rollback);
     return UNITY_END();
 }
