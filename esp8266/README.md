@@ -69,7 +69,7 @@ make test       # Host-side unit tests (no hardware needed)
 
 ### CI
 
-Self-hosted GitHub Actions (labels `self-hosted`, `linux`, `embedded`) — см. [`.github/workflows/build.yml`](.github/workflows/build.yml) и [docs/building.md](docs/building.md#ci-self-hosted).
+GitHub Actions on GitHub-hosted `ubuntu-24.04` runners: [`.github/workflows/esp8266.yml`](../.github/workflows/esp8266.yml) (host tests and firmware build); see [docs/building.md](docs/building.md#ci).
 
 ## Project Structure
 

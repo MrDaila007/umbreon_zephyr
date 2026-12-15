@@ -29,7 +29,7 @@ Statuses are cumulative in the order built, host-tested, bench, soak, floor, tra
 |---|---|
 | On the car now | 2.0.27 (`7035b65`, bench build with UART0 mirror, `dev+dirty`) [VERIFIED: `$BOOT` and `$GET` 2026-12-14, T-20261214-01]. Rollback: `fw/2.0.19` |
 | Last stable | 2.0.19 (`e1b8c36`), **STABLE, approved by the owner 2026-12-13**. Reason: the newest version with flashed evidence (bench, soak, floor) and no open regression; it fixes the watchdog resets of 2.0.18 (UMB-44). Open caveat: ToF bus stalls still occur (12 to 22 per hour on the bench, each recovered in about 1.8 s) |
-| Newest built | 2.0.27 (`3bea652`/`7035b65`, `feature/zephyr-v4.4`), flashed 2026-12-14 (bench) |
+| Newest built | 2.0.48 (`58986e7`, `feature/zephyr-v4.4`, `FW_VERSION` in `src/version.h` at `87ef82b`) [VERIFIED: source]. Not flashed. Newest flashed: 2.0.27 (bench, 2026-12-14) |
 
 ## Versions, newest first
 
@@ -37,6 +37,27 @@ Statuses are cumulative in the order built, host-tested, bench, soak, floor, tra
 
 | FW | Commit(s) | Date | Branch | What changed | Highest status | Tests | Known problems | Flashed |
 |---|---|---|---|---|---|---|---|---|
+| 2.0.48 | `58986e7` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: compile bridge-only rx reset state out of race builds | `built` | none on hardware |  | N |
+| 2.0.47 | `d55246e` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: reset wifi_cmd parser exactly at the resume boundary in the RX ring | `built` | none on hardware |  | N |
+| 2.0.46 | `b8bd8c9` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: NAK:mute when no UART log backend can be muted | `built` | none on hardware |  | N |
+| 2.0.45 | `a0bf760` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: flash tool refuses images exceeding the 5 min session at 115200 (--force overrides) | `built` | none on hardware |  | N |
+| 2.0.44 | `478feb1` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | docs: explain why the bench firmware does not reset the ESP at boot | `built` | none on hardware |  | N |
+| 2.0.43 | `7aeb342` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | test: real pin-state model for ESP sequences and flash-lock motion refusal | `built` | none on hardware |  | N |
+| 2.0.42 | `2312daf` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: flash tool waits 60 s for DONE, parses DONE warnings, main-level tests with fake serial/esptool | `built` | none on hardware |  | N |
+| 2.0.41 | `ccd46db` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: accept $ESPRST only while the car is idle | `built` | none on hardware |  | N |
+| 2.0.40 | `05984a7` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: robust UART0 console mute/unmute (saved log levels, NULL printk hook, backend table check) | `built` | none on hardware |  | N |
+| 2.0.39 | `105dfb2` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: swallow ESP boot banner until UART1 is quiet and reset wifi_cmd line parser on resume | `built` | none on hardware |  | N |
+| 2.0.38 | `0d38300` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: drain UART0 until quiet and reset console parser before motion unlock | `built` | none on hardware |  | N |
+| 2.0.37 | `214d37d` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: mute UART0 telemetry mirror under the console mutex during flash bridge | `built` | none on hardware |  | N |
+| 2.0.36 | `7a6bbcd` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: bridge TX pumped from thread, RX-only ISRs (no ISR-to-ISR tx_enable nesting) | `built` | none on hardware |  | N |
+| 2.0.35 | `6579309` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: raise ESP flash bridge idle timeout to 45 s (unmeasured, esptool erase is silent) | `built` | none on hardware | idle timeout 45 s is unmeasured (Open questions Q14) | N |
+| 2.0.34 | `d069bcf` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | fix: restore original CRLF line endings in Makefile, dtsi and wifi_cmd.h | `built` | none on hardware |  | N |
+| 2.0.33 | `9a286d3` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | docs: ESP flash via RP2350 backup path, pin table, UART0 commands | `built` | none on hardware |  | N |
+| 2.0.32 | `f8b1a6d` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | feat: tools/esp_flash_via_rp.py and make esp-flash-rp | `built` | none on hardware |  | N |
+| 2.0.31 | `f443701` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | feat: bench-only ESP flash bridge ($ESPFLASH/$ESPRST on UART0) with motion lockout | `built` | none on hardware | bench-only; race build has no `$ESPFLASH` | N |
+| 2.0.30 | `4daf59f` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | feat: ESP RST/D3 open-drain pins on GP20/GP21, released at boot, reset/bootloader helpers | `built` | none on hardware |  | N |
+| 2.0.29 | `babbd6c` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | chore: ignore test_esp_ctl binary | `built` | none on hardware |  | N |
+| 2.0.28 | `9ef0eff` | 2026-12-14 | `feature/zephyr-v4.4` (pushed) | feat: pure ESP reset/bootloader sequencing and flash-bridge session logic | `built` | none on hardware |  | N |
 | 2.0.27 | `3bea652` | 2026-12-13 | `feature/zephyr-v4.4` (pushed), `feat/umb-65-fw-channel` | stricter STABLE tag check, dirty-unknown guard, channel arg, no CH/DIRTY in `$CFG` (UMB-65 review) | `bench` (boot, NVS migration, `$SAVE`; no motion yet) | T-20261214-01 | needs `CONFIG_APP_WIFI_DEBUG_UART_MIRROR=y` for protocol on UART0 | Y (2026-12-14) |
 | 2.0.26 | `bbf10ee` | 2026-12-13 | `feat/umb-65-fw-channel` | firmware channel flag dev/stable, dirty marker, `make build-stable` gate (UMB-65) | `built` (superseded by 2.0.27) | — | — | N |
 | 2.0.25 | `d6f1af8` | 2026-12-13 | `feature/zephyr-v4.4` (pushed), `feat/umb-64-time-based-thresholds` | nominal-period EMA alpha, reject tick-like STK/STL, CRLF and comment cleanups | host-tested (`make test-host`, race and bench builds PASS, Step 20) | none on hardware | needs bench check of UMB-11 and the STK/STL migration (NVS v15) | N |
@@ -66,7 +87,7 @@ Statuses are cumulative in the order built, host-tested, bench, soak, floor, tra
 | 2.0.1 | `232e10a` | 2026-07-02 | older line | show firmware commit metadata | built | none | | unknown |
 | 2.0.0 | `355e8a6` | 2026-06-03 | older line | boot splash screen with logo and version | built | none | | unknown |
 
-2.0.0 to 2.0.9 predate this registry (July to September 2026): no test evidence exists in the vault, so they are `built`, flashed unknown. `origin/feature/zephyr-v4.4` is at `0da7505` = 2.0.20-era base, not 2.0.25 (the local branch is ahead and not pushed). Dev builds with no version bump (UMB-42 and UMB-44 rounds, marked `*` in the Test log) are not rows; their evidence is attached to the base version.
+2.0.0 to 2.0.9 predate this registry (July to September 2026): no test evidence exists in the vault, so they are `built`, flashed unknown. `origin/feature/zephyr-v4.4` was at `0da7505` (2.0.20-era) on 2026-12-13; on 2026-12-15 it points at `87ef82b` (`git rev-parse origin/feature/zephyr-v4.4`), so 2.0.21 to 2.0.48 are pushed. Dev builds with no version bump (UMB-42 and UMB-44 rounds, marked `*` in the Test log) are not rows; their evidence is attached to the base version.
 
 Commit to version was read from `git log --all -p -- src/version.h`. The commit that bumps the version is the build that was flashed, except for dev builds.
 
@@ -93,7 +114,7 @@ Annotated, local only, never pushed. A tag marks a version that was flashed and 
 | `fw/2.0.18` | `89babd5` | soak, superseded (idle watchdog resets); T-20261211-10..12 |
 | `fw/2.0.19` | `e1b8c36` | soak+floor, STABLE (owner 2026-12-13); T-20261211-15..19, T-20261212-01 |
 
-Not tagged, mapping unverified: 2.0.16 (bench runs used a dirty build before `f031fc8`), 2.0.17 (ambiguous in T-20261211-08, -09), 2.0.14 (owner estimate, no version string), 2.0.20 and later (never flashed).
+Not tagged, mapping unverified: 2.0.16 (bench runs used a dirty build before `f031fc8`), 2.0.17 (ambiguous in T-20261211-08, -09), 2.0.14 (owner estimate, no version string), 2.0.20 and 2.0.28 to 2.0.48 (never flashed); 2.0.27 is flashed but its tag is not made.
 
 ## Rules
 
@@ -104,8 +125,9 @@ Not tagged, mapping unverified: 2.0.16 (bench runs used a dirty build before `f0
 5. Never raise a status from host-only evidence beyond `host-tested`. Dirty or dev builds do not raise the status of the base version above what its own commit was verified at.
 6. Read the version on the car: `$GET` reply contains `FWV=<version> (<hash>)`; the OLED boot splash and menu show the build label (version and hash). A `DEV` or `nogit` label means the build had no git metadata and cannot be mapped.
 
-## Proposal: expose the test status in the firmware (not implemented)
+## Build channel in the firmware (proposal implemented in 2.0.26/2.0.27, UMB-65)
 
+- Status 2026-12-15: implemented. `make build-stable` / `make check-stable` (`tools/check_stable.sh`) gate the `stable` channel; the label is `FWV=<ver> (<hash>) <dev|stable>[+dirty]` in `$GET`, `$BOOT` and on the OLED; `$CFG` carries no separate `CH`/`DIRTY` keys (`docs/wifi-protocol.md`). The rest of this section is the original proposal.
 - Already there: `FW_VERSION`, `FW_GIT_HASH` and `FW_BUILD_LABEL` in `$GET` and on the OLED.
 - Add a build channel: a Kconfig/CMake option `APP_FW_CHANNEL` with values `dev` (default) and `stable`, passed by the build only when the working tree is clean and `HEAD` is exactly a `fw/<version>` tag that the owner marked stable (a make target such as `make build-stable` that checks `git describe --exact-match --tags` and a clean tree).
 - Show it: `FWV=2.0.19 (e1b8c36) CH=stable` in `$GET`/`$CFG`, and a suffix on the OLED label (`2.0.19 s` or `2.0.20 dev`). Also add a `dirty` flag from `git status` so a modified tree is visible on the car.

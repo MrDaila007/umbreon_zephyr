@@ -211,15 +211,15 @@ export IDF_PATH=~/ESP8266_RTOS_SDK
 source $IDF_PATH/export.sh
 ```
 
-## CI (self-hosted)
+## CI
 
-Workflow [`.github/workflows/build.yml`](../.github/workflows/build.yml) использует тот же self-hosted runner, что и прошивка Pico (`runs-on: [self-hosted, linux, embedded]`).
+Workflow [`.github/workflows/esp8266.yml`](../../.github/workflows/esp8266.yml) (корень репозитория) запускается на GitHub-hosted раннерах `ubuntu-24.04` (коммит `567999b`): job `test-host` выполняет `make test`, job `build` собирает прошивку с чистым ESP8266 RTOS SDK и загружает `firmware-bin`. Прежний self-hosted вариант ниже сохранён как справка для локального раннера.
 
-На машине раннера должны быть установлены **ESP8266 RTOS SDK** и **Xtensa toolchain** по разделу [Prerequisites](#prerequisites) выше: каталог `~/ESP8266_RTOS_SDK`, `./install.sh` из SDK, чтобы `Makefile` находил `idf.py` и `~/.espressif/tools/xtensa-lx106-elf/...`. Job `test-host` ( `make test` ) нужен только `cmake` и компилятор хоста; job `build` вызывает `make all`.
+На self-hosted машине должны быть установлены **ESP8266 RTOS SDK** и **Xtensa toolchain** по разделу [Prerequisites](#prerequisites) выше: каталог `~/ESP8266_RTOS_SDK`, `./install.sh` из SDK, чтобы `Makefile` находил `idf.py` и `~/.espressif/tools/xtensa-lx106-elf/...`. Job `test-host` (`make test`) нужен только `cmake` и компилятор хоста; job `build` вызывает `make all`.
 
 Пошаговая настройка общего раннера (Proxmox, Zephyr + ESP8266, два репозитория): в соседнем проекте **umbreon_zephyr** файл `docs/self-hosted-ci.md`, раздел **§3.6 ESP8266 RTOS SDK** и подраздел **«Один раннер на Zephyr и ESP8266»**.
 
-В CI перед `source export.sh` задайте **`export IDF_PATH="$HOME/ESP8266_RTOS_SDK"`** и не включайте **`set -u`** в том же шаге до `source`, иначе Bash может выдать `IDF_PATH: unbound variable` (см. `.github/workflows/build.yml`).
+В CI перед `source export.sh` задайте **`export IDF_PATH="$HOME/ESP8266_RTOS_SDK"`** и не включайте **`set -u`** в том же шаге до `source`, иначе Bash может выдать `IDF_PATH: unbound variable` (см. `.github/workflows/esp8266.yml`).
 
 Если **`export.sh`** падает после **`pkg_resources`** / **`check_python_dependencies`**, при этом **`pip list`** уже показывает **setuptools**, откатите версию: скрипты ESP8266 RTOS SDK ожидают старый **`import pkg_resources`**; **setuptools 82** в сочетании с Python 3.12 часто даёт ту же ошибку даже при установленном пакете. На раннере:
 
@@ -229,4 +229,4 @@ python3 -m pip install -U 'pip' 'setuptools>=69,<82'
 source ~/ESP8266_RTOS_SDK/export.sh
 ```
 
-В CI см. **Build firmware** в `.github/workflows/build.yml`.
+В CI см. **Build firmware** в `.github/workflows/esp8266.yml`.
