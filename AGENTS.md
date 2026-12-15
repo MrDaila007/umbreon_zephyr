@@ -133,6 +133,8 @@ Preserved verbatim (pre-merge) as `AGENTS.original.md`.
 - Bench debug (UART0 console, logs, $ commands on GP16/GP17): `make build-bench` → `./build-bench`; Pico 2W: `make build-bench-pico2w`
 - USB console (bench): `make build-usb`; Pico 2W: `make build-usb-pico2w`
 - HIL (no sensors): `make build-hil`; Pico 2W: `make build-hil-pico2w`
+- Stable channel (clean tree at an annotated `fw/<FW_VERSION>` tag whose message contains `STABLE`): `make build-stable` (Pico 2W: `make build-stable-pico2w`; gate only: `make check-stable`, `tools/check_stable.sh`). Plain builds are channel `dev`.
+- The race build has **no UART0 console** (`race.conf`: no console, logs, `$` commands on UART0). Use `make build-bench` whenever UART0 is needed (Debug Probe, `$ESPFLASH`, `$ESPRST`, `$FI`). Protocol replies are echoed to UART0 only with `CONFIG_APP_WIFI_DEBUG_UART_MIRROR=y` (default off).
 - Manual west build: `cd /media/user/D/Misc/zephyrproject-v4.4 && source .venv/bin/activate && west build -b rpi_pico2/rp2350a/m33 -d /path/to/umbreon_zephyr/build --pristine always /path/to/umbreon_zephyr`
 - Pico 2W manual west build: same command with `-b rpi_pico2/rp2350a/m33/w` and `-d /path/to/umbreon_zephyr/build-pico2w`
 
@@ -141,6 +143,17 @@ Preserved verbatim (pre-merge) as `AGENTS.original.md`.
 - CMSIS-DAP probe/OpenOCD: `make flash-probe`
 - ST-Link/OpenOCD: `make flash-stlink`
 - Manual UF2 copy: `cp build/zephyr/zephyr.uf2 /media/$USER/RP2350/`
+
+## ESP8266 bridge (`esp8266/`)
+- Build: `cd esp8266 && make IDF_PATH=<ESP8266_RTOS_SDK>` (image `build/umbreon_esp_web.bin`). Host tests: `make test` in `esp8266/` (C suite, web UI, OTA tool).
+- WiFi config and OTA key live in the git-ignored `esp8266/include/wifi_config.h` (`OTA_KEY`). Never read, print, commit or share it, nor `~/.config/umbreon`.
+- **First flash with the two-OTA table** (once, via FTDI): full backup, `make flash PORT=<ftdi port>`, then `esptool.py -p <ftdi port> erase_region 0x9000 0x4000`. Without the NVS erase the ESP boot-loops on `Init NVS error=4365` [VERIFIED: T-20261215-01]. If an old local `esp8266/sdkconfig` exists, move it to the Trash first.
+- **WiFi OTA** (normal update): join the `Umbreon` AP, `UMBREON_OTA_KEY=<key> make ota` (or `make ota OTA_KEY_FILE=<file>`) in `esp8266/`. Procedure, threat model, rollback: `esp8266/docs/ota.md`.
+- Watch OTA/rollback state: send `#OTASTATE` over WebSocket (`ws://192.168.4.1:81/`); reply `# OTA: boot rst=.. intent=.. state=<0 valid|1 pending> attempts=<n> slot=0x<offset>`. Do not rely on a UART capture (unreliable in T-20261215-03).
+- Backup path through the RP2350 (optional, bench build, GP20 -> `RST`, GP21 -> `D3`): `make esp-flash-rp`; `$ESPFLASH`/`$ESPRST` work on UART0 only. Wires are not soldered and it has never run on hardware: `docs/esp-flash-via-rp.md`. Order of preference: WiFi OTA, flash via RP, FTDI (`docs/decisions/ADR-006 ESP firmware update paths.md`).
+- **Never leave the FTDI attached when testing the car link**: it shares the ESP UART with the car and the car gets no replies from the ESP [VERIFIED: T-20261214-02, -03].
+- **ESP flash backups contain the WiFi password and the OTA key**: never commit or share them (`*.bin` is git-ignored, do not rely on it).
+- Host-side causes of a "dead" link: the PC's USB WiFi adapter (RTL8822BU) may hang and need a replug; the PC may auto-switch to another WiFi while the ESP reboots [VERIFIED: T-20261214-03, T-20261215-01, -02].
 
 ## Monitor
 - Default serial (ttyACM0): `make monitor`
@@ -151,7 +164,7 @@ Preserved verbatim (pre-merge) as `AGENTS.original.md`.
 - Hardware: Raspberry Pi Debug Probe / CMSIS-DAP connected to SWD, plus probe UART wired to target UART0 (`probe RX -> GP16`, `probe TX -> GP17`, common GND).
 - Flash current build through the probe: `make flash-probe`.
 - If OpenOCD says `unable to find a matching CMSIS-DAP device` or `libusb initialization failed`, rerun with escalated USB access.
-- Probe UART usually appears as `/dev/ttyACM0`. The firmware console/logs use UART0 at 115200 by default.
+- Probe UART usually appears as `/dev/ttyACM0`. A bench build's console/logs use UART0 at 115200; a race build prints nothing on UART0.
 - Read live logs:
   ```sh
   stty -F /dev/ttyACM0 115200 raw -echo

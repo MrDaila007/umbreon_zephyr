@@ -143,7 +143,7 @@ Pico GP21 (pin 27) -------> D1 Mini D3      (optional, open-drain)
 ```
 
 - The GP20/GP21 wires are **not soldered yet** and the flash path has **never run on hardware** [VERIFIED: T-20261215-01..04 used the FTDI and WiFi only; no test-log row for `$ESPFLASH`].
-- **Never leave the ESP's USB-UART (FTDI) attached when testing the car link.** It drives the same UART lines as GP4/GP5: the car gets no replies and `$GET` over WiFi times out (T-20261214-02 and -03 in `testing/Test log.md`).
+- **Never leave the ESP's USB-UART (FTDI) attached when testing the car link.** It drives the same UART lines as GP4/GP5: the car gets no replies and `$GET` over WiFi gets no reply (T-20261214-02 and -03 in `testing/Test log.md`).
 - Flash backups of the ESP (`esptool read_flash`) contain the WiFi password and the OTA key: never commit or share them. See [../esp8266/docs/ota.md](../esp8266/docs/ota.md).
 
 ## Debug Console

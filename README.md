@@ -3,6 +3,14 @@
 Firmware for the Umbreon autonomous racing robot running on Zephyr RTOS.
 Targets Zephyr v4.4 (recommended) for RP2350 (Raspberry Pi Pico 2 and Pico 2W).
 
+## Operator warnings (read before touching the car)
+
+- **Never leave the FTDI (USB-UART) attached to the ESP8266 when you test the car link.** It is wired to the same UART lines as the car: the car gets no replies and `$GET` over WiFi gets no reply. Attach it only to flash or recover the ESP, then unplug it (T-20261214-02, -03 in [docs/testing/Test log.md](docs/testing/Test%20log.md)).
+- **ESP flash backups contain the WiFi password and the OTA key.** A dump made with `esptool read_flash` must never be committed or shared (it is not covered by any secret scan). The same goes for `esp8266/include/wifi_config.h` and any ESP image built from it.
+- **The race build has no UART0 console.** `make build` / `make build-race` print nothing on GP16/GP17 and read no `$` command there (`race.conf`). Use `make build-bench` for logs, UART0 commands, `$FI`, `$ESPFLASH` and `$ESPRST`. Over WiFi the car works the same in every build.
+- A bench build only echoes protocol replies to UART0 if `CONFIG_APP_WIFI_DEBUG_UART_MIRROR=y` (default off).
+- The car PC link can fail for non-car reasons: the PC's USB WiFi adapter (RTL8822BU) hung and needed a replug, and the PC auto-switches to another WiFi while the ESP reboots (T-20261214-03, T-20261215-01, -02). Check these before debugging firmware.
+
 ## Hardware
 
 | Component | Interface | Pins |
@@ -10,7 +18,8 @@ Targets Zephyr v4.4 (recommended) for RP2350 (Raspberry Pi Pico 2 and Pico 2W).
 | 6x VL53L0X ToF | I2C1 100kHz | SDA=GP2, SCL=GP3, XSHUT=GP6-9,14,15 |
 | MPU-6050 IMU | I2C0 400kHz | SDA=GP0, SCL=GP1 |
 | ESP8266 WiFi | UART1 115200 | TX=GP4, RX=GP5 |
-| Debug console / commands | UART0 115200 | TX=GP16, RX=GP17 |
+| Debug console / commands (bench builds only; none in the race build) | UART0 115200 | TX=GP16, RX=GP17 |
+| ESP8266 `RST` / `D3` (optional backup flash path, not soldered yet) | GPIO open-drain | GP20 -> `RST`, GP21 -> `D3` |
 | Servo (steering) | PWM slice 5A | GP10 |
 | ESC (motor) | PWM slice 5B | GP11 |
 | Tachometer | GPIO IRQ RISING | GP13 |
@@ -127,11 +136,18 @@ Or apply patches manually to an existing v4.1 workspace:
 ### Build
 
 ```bash
-make build                  # Pico 2 race build → ./build
+make build                  # Pico 2 race build → ./build (same as build-race; no UART0 console)
 make build-pico2w           # Pico 2W race build → ./build-pico2w
+make build-bench            # bench build: UART0 console, logs, $ commands, $ESPFLASH → ./build-bench
+make build-bench-pico2w     # same for Pico 2W
 make build-usb              # USB CDC-ACM console instead (Pico 2)
 make build-usb-pico2w       # USB CDC-ACM console (Pico 2W)
+make build-hil              # no sensors (HIL)
 ```
+
+`make build-bench` is the build to flash for any work that needs UART0
+(Debug Probe or USB-TTL). Flash a non-default build directory with
+`make flash-probe BUILD_DIR=build-bench`.
 
 #### Stable channel
 
@@ -175,6 +191,29 @@ make flash
 ```
 
 Or manually: `cp build/zephyr/zephyr.uf2 /media/$USER/RP2350/`
+
+### ESP8266 bridge: first flash, OTA and backup path
+
+The bridge firmware lives in `esp8266/` (build and details: [esp8266/README.md](esp8266/README.md), [esp8266/docs/ota.md](esp8266/docs/ota.md)). Three ways to update it, in order of preference ([ADR-006](docs/decisions/ADR-006%20ESP%20firmware%20update%20paths.md)):
+
+1. **WiFi OTA** (normal). Join the `Umbreon` AP, then:
+
+   ```bash
+   cd esp8266 && make IDF_PATH=<esp8266-rtos-sdk>     # build build/umbreon_esp_web.bin
+   UMBREON_OTA_KEY=<key> make ota                     # or: make ota OTA_KEY_FILE=<key file>
+   ```
+
+   The key is `OTA_KEY` in the git-ignored `esp8266/include/wifi_config.h` (set it to a long random value; without it OTA answers 403). Keep the same value in a key file readable only by you (the tool warns on group/world-readable files) or in `UMBREON_OTA_KEY`. Never print, commit or share the key. Watch the update and the rollback state by sending `#OTASTATE` over WebSocket (`ws://192.168.4.1:81/`): the reply shows `slot`, `state` (1 pending, 0 valid) and `attempts`. A new image that does not validate within 3 boots is rolled back by the bridge.
+2. **Flash through the car's RP2350** (backup, optional): `make esp-flash-rp` with a bench build on the car. Needs two wires (GP20 -> `RST`, GP21 -> `D3`) that are **not soldered yet**; **never run on hardware**. See [docs/esp-flash-via-rp.md](docs/esp-flash-via-rp.md).
+3. **FTDI on the ESP** (recovery and the first flash). Unplug it afterwards (see the warnings above).
+
+**First flash of the two-OTA layout** (once per ESP, done with the FTDI): back up the flash first (the backup holds secrets, see above), run a full `make flash PORT=<ftdi port>` in `esp8266/` (bootloader, partition table, otadata, app), then erase the NVS region once:
+
+```bash
+esptool.py -p <ftdi port> erase_region 0x9000 0x4000
+```
+
+Without the erase the ESP boot-loops on `Init NVS error=4365` because the new table shrinks NVS (verified on hardware, T-20261215-01). Saved WiFi override settings are lost by the erase. If a local `esp8266/sdkconfig` exists from the old single-app build, move it to the Trash so `sdkconfig.defaults` applies.
 
 ### HIL bring-up (bare controller, no sensors)
 
@@ -343,8 +382,10 @@ shown in yellow. Real overlaps are red and block CI.
 |--------|-------------|
 | `make setup` | Run `setup_zephyr.sh` (full environment setup) |
 | `make install-hooks` | Enable the pre-commit firmware version bump hook |
-| `make build` | Build firmware (UART console) |
-| `make build-stable` | Race build, channel `stable` (clean tree at `fw/<ver>` STABLE tag only) |
+| `make build` / `make build-race` | Race build (no UART0 console), channel `dev` |
+| `make build-bench` | Bench build (UART0 console, logs, `$` commands, `$ESPFLASH`, `$ESPRST`) |
+| `make build-stable` | Race build, channel `stable` (clean tree at `fw/<ver>` STABLE tag only); `build-stable-pico2w` for Pico 2W, `check-stable` runs only the gate |
+| `make build-pico2w`, `build-bench-pico2w`, `build-usb-pico2w`, `build-hil-pico2w` | Pico 2W variants |
 | `make build-usb` | Build firmware (USB console) |
 | `make build-hil` | Build for bare HIL (IMU/VL53 disabled) |
 | `make version-patch` | Bump firmware patch version in `src/version.h` |
@@ -353,14 +394,18 @@ shown in yellow. Real overlaps are red and block CI.
 | `make version-bump VERSION=x.y.z` | Set an explicit firmware version |
 | `make version-show` | Print the current firmware version |
 | `make flash` | Copy UF2 to Pico 2 in BOOTSEL mode |
+| `make flash-pico2w` | Copy UF2 of the Pico 2W build in BOOTSEL mode |
+| `make flash-probe` | Flash ELF via CMSIS-DAP Debug Probe/OpenOCD (`BUILD_DIR=` selects the build) |
 | `make flash-stlink` | Flash ELF via ST-Link/OpenOCD |
+| `make monitor-probe` | Console on the Debug Probe UART (`PROBE_UART`, default `/dev/ttyACM0`) |
 | `make monitor` | Serial console (picocom) |
 | `make monitor-uart0` | UART0 logs via USB-TTL (default `/dev/ttyUSB0`) |
 | `make test` | Run all tests |
 | `make test-host` | Host unit tests (gcc, no Zephyr) |
 | `make test-ztest` | Zephyr ztest (native_sim) |
 | `make clean` | Remove build artifacts |
-| `make esp-flash-rp` | Flash the ESP8266 through the RP2350 (backup path, two extra wires + bench build): [docs/esp-flash-via-rp.md](docs/esp-flash-via-rp.md) |
+| `make esp-flash-rp` | Flash the ESP8266 through the RP2350 (backup path, two extra wires + bench build, never run on hardware): [docs/esp-flash-via-rp.md](docs/esp-flash-via-rp.md) |
+| `make ota` (in `esp8266/`) | WiFi OTA upload of the ESP bridge image; key from `UMBREON_OTA_KEY` or `OTA_KEY_FILE=`: [esp8266/docs/ota.md](esp8266/docs/ota.md) |
 | `make hil-deps` | Install Python deps for HIL bridge (`pyserial`) |
 | `make hil-real` | Run bridge: dashboard <-> UART (RP2350) |
 | `make hil-sim` | Run sim + bridge endpoint for dashboard |

@@ -112,8 +112,7 @@ do not share it. The same applies to any `build/*.bin` made from your local
 `wifi_config.h`.
 
 **Never leave the FTDI attached when you test the car link.** It is wired to the
-same UART0 lines as the car: the car gets no replies from the ESP, and `$GET`
-over WiFi times out (T-20261214-02: no reply with the FTDI attached;
+same UART0 lines as the car: `$GET` over WiFi gets no reply (T-20261214-02: no reply with the FTDI attached;
 T-20261214-03: `$GET` returned the full `$CFG` after the FTDI was removed).
 Attach it only to flash or recover, then unplug it.
 
